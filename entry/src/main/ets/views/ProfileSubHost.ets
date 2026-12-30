@@ -88,7 +88,7 @@ export struct ProfileSubHost {
       } else if (effInner === 'content') {
         title = '青少年与内容显示';
       } else if (effInner === 'update') {
-        title = '关于搜剧AI';
+        title = '关于搜剧影视';
       } else {
         title = '设置';
       }

@@ -66,7 +66,7 @@ async function systemShareText(title: string, content: string, fallbackUrl: stri
 @Component
 struct UnifiedShareCard {
   @Prop @Watch('onQrUrlChange') qrUrl: string = '';
-  @Prop shareTitle: string = '搜剧AI';
+  @Prop shareTitle: string = '搜剧影视';
   @Prop shareText: string = '';
   @Prop shareUrl: string = '';
   @Prop copyBtnLabel: string = '复制链接';
@@ -287,7 +287,7 @@ export struct InviteShareDialog {
       Column() {
         Row() {
           Column({ space: 4 }) {
-            Text('分享搜剧AI').fontSize(19).fontWeight(FontWeight.Bold).fontColor('#F4FBFF')
+            Text('分享搜剧影视').fontSize(19).fontWeight(FontWeight.Bold).fontColor('#F4FBFF')
             Text('分享给朋友，也可以发现片单或输入朋友的分享码').fontSize(12).fontColor('#8FB4BB')
           }
           .alignItems(HorizontalAlign.Start).layoutWeight(1)
@@ -306,7 +306,7 @@ export struct InviteShareDialog {
             UnifiedShareCard({
               qrUrl: this.shortUrl,
               shareTitle: '把好片分享给朋友',
-              shareText: this.code.length > 0 ? '我的搜剧AI分享码：' + this.code + '\n' + this.shortUrl : '一起用搜剧AI发现好片。\n' + this.shortUrl,
+              shareText: this.code.length > 0 ? '我的搜剧影视分享码：' + this.code + '\n' + this.shortUrl : '一起用搜剧影视发现好片。\n' + this.shortUrl,
               shareUrl: this.shortUrl,
               copyBtnValue: this.shortUrl,
               fields: this.fieldItems(),

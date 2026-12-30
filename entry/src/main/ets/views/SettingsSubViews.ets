@@ -386,7 +386,7 @@ struct SettingsMainPanel {
             Row({ space: 12 }) {
               Row() { Image($r('app.media.ic_info')).width(20).height(20).fillColor('#8FD8E0') }.width(24).justifyContent(FlexAlign.Center)
               Column({ space: 5 }) {
-                Text('关于搜剧AI').fontSize(15).fontColor('#F4FBFF').fontWeight(FontWeight.Medium)
+                Text('关于搜剧影视').fontSize(15).fontColor('#F4FBFF').fontWeight(FontWeight.Medium)
                 Text('非官方鸿蒙移植版 · 版本信息').fontSize(12).fontColor('#8CAAB1')
               }.alignItems(HorizontalAlign.Start).layoutWeight(1)
               Text('v' + this.versionName).fontSize(12).fontColor('#6E929A').margin({ right: 4 })
@@ -419,7 +419,7 @@ struct SettingsMainPanel {
           .width('100%')
         }
 
-        Text('搜剧AI 鸿蒙版 v' + this.versionName + '（' + this.versionCode + '）')
+        Text('搜剧影视 鸿蒙版 v' + this.versionName + '（' + this.versionCode + '）')
           .fontSize(11).fontColor('#5E7E85').width('100%').textAlign(TextAlign.Center).margin({ bottom: 24 })
       }
       .width('100%')
@@ -821,7 +821,7 @@ struct UpdatePanel {
           Row({ space: 14 }) {
             Image($r('app.media.app_icon')).width(58).height(58).borderRadius(14).objectFit(ImageFit.Cover)
             Column({ space: 6 }) {
-              Text('搜剧AI 鸿蒙版').fontSize(17).fontWeight(FontWeight.Bold).fontColor('#F4FBFF')
+              Text('搜剧影视 鸿蒙版').fontSize(17).fontWeight(FontWeight.Bold).fontColor('#F4FBFF')
               Text('当前版本 v' + this.ver.versionName + '（' + this.ver.versionCode + '）').fontSize(12).fontColor('#8FD8E0')
             }.alignItems(HorizontalAlign.Start).layoutWeight(1)
           }

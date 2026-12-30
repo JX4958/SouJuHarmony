@@ -146,7 +146,7 @@ export class DiagLog {
 
   static getAllText(): string {
     const header: string =
-      `搜剧AI 鸿蒙版 诊断日志\n生成时间: ${DiagLog.stamp()}\n版本: 1.58\n日志开关: ${DiagLog.enabled ? '开启' : '关闭'}\n` +
+      `搜剧影视 鸿蒙版 诊断日志\n生成时间: ${DiagLog.stamp()}\n版本: 1.58\n日志开关: ${DiagLog.enabled ? '开启' : '关闭'}\n` +
       '------------------------------------------------------------\n';
     return header + DiagLog.lines.join('\n') + '\n';
   }

@@ -226,8 +226,8 @@ export struct ProfileView {
       const ctx = getContext(this) as common.UIAbilityContext;
       const rec: systemShare.SharedRecord = {
         utd: 'general.plain-text',
-        content: '搜剧AI - AI 精准找片，免费高清看剧 ' + this.shareLink,
-        title: '搜剧AI'
+        content: '搜剧影视 - AI 精准找片，免费高清看剧 ' + this.shareLink,
+        title: '搜剧影视'
       };
       const sd = new systemShare.SharedData(rec);
       const want = await systemShare.getWant(sd);

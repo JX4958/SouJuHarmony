@@ -1,0 +1,4 @@
+* text=auto
+*.ets linguist-language=ArkTS
+*.ets text
+hvigorw.js linguist-vendored

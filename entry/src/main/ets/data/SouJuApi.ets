@@ -1,4 +1,4 @@
-// 搜剧AI 业务接口封装：首页 Feed、片库浏览/语义搜索、联想、详情。
+// 搜剧影视 业务接口封装：首页 Feed、片库浏览/语义搜索、联想、详情。
 import { JsonNode } from '../common/JsonUtil';
 import { SouJuHttp } from '../core/net/SouJuHttp';
 import { SettingsFilter } from './SettingsStore';

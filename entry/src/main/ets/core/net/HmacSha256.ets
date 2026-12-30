@@ -1,5 +1,5 @@
 // 纯 ArkTS 实现的 SHA-256 与 HMAC-SHA256。
-// 搜剧AI 的服务端接口要求 x-ai-movie-signature：
+// 搜剧影视 的服务端接口要求 x-ai-movie-signature：
 //   HMAC_SHA256(key, "GET\n<path+query>\n<timestamp>\n<nonce>") 的小写 hex。
 // 纯 JS 位运算实现，避免依赖 cryptoFramework 的版本差异；已用 Node 与 PowerShell 双向校验一致。
 import { util } from '@kit.ArkTS';

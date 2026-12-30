@@ -1263,7 +1263,7 @@ export struct ShortDramaWatchView {
                 .onClick((): void => { this.sendShortComment(); })
             }
             .width('100%').padding({ left: 16, right: 16, top: 8 })
-            Text('官方限制：评论最多 120 字（1 个 emoji 约占 2 字符） · 同步搜剧AI')
+            Text('官方限制：评论最多 120 字（1 个 emoji 约占 2 字符） · 同步搜剧影视')
               .fontSize(10).fontColor('#6E8B93').width('100%').textAlign(TextAlign.Center)
               .padding({ top: 6, bottom: this.bottomPad + 12 })
           }

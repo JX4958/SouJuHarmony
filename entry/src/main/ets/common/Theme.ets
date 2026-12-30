@@ -1,5 +1,5 @@
-// 视觉规范：安卓原版（搜剧AI）同款深色主题 + 华为视频式沉浸式布局。
-// 色值取自搜剧AI官方前端 .dark 主题变量与 manifest（#67E8F9 青色主色 / #050708 背景 / #0B1114 卡片）。
+// 视觉规范：安卓原版（搜剧影视）同款深色主题 + 华为视频式沉浸式布局。
+// 色值取自搜剧影视官方前端 .dark 主题变量与 manifest（#67E8F9 青色主色 / #050708 背景 / #0B1114 卡片）。
 export class Theme {
   // 页面与卡片底色（官方 --background / --card / --secondary）
   static readonly BG: string = '#050708';

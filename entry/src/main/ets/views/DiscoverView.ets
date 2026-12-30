@@ -1,4 +1,4 @@
-// AI智能搜索（搜剧AI 官方聊天式界面，深色鸿蒙主题适配）：
+// AI智能搜索（搜剧影视 官方聊天式界面，深色鸿蒙主题适配）：
 // 对话流（用户右侧气泡 + AI 状态胶囊/回复文本/相关结果分组与影片横卡）+ 底部词元状态条与快速/智能切换输入面板。
 // 已按用户要求彻底去除官方页面中的「官方靠谱推荐」等一切广告内容，仅展示真实影片结果。
 import { Theme } from '../common/Theme';
@@ -994,7 +994,7 @@ export struct DiscoverView {
 
           if (this.playlistNeedLogin) {
             Column({ space: 14 }) {
-              Text('同步官方片单需要先登录搜剧AI 官方账号')
+              Text('同步官方片单需要先登录官方账号')
                 .fontSize(13.5)
                 .fontColor(Theme.TEXT_2)
                 .textAlign(TextAlign.Center)
@@ -1125,7 +1125,7 @@ export struct DiscoverView {
               })
           }
           .width('100%')
-          Text('来自搜剧AI 官方账号的 AI 找剧会话记录')
+          Text('来自官方账号的 AI 找剧会话记录')
             .fontSize(12)
             .fontColor(Theme.TEXT_2)
             .margin({ top: 4, bottom: 12 })

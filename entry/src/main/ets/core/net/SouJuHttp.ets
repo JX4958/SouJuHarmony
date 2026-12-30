@@ -1,4 +1,4 @@
-// 搜剧AI 接口的 HTTP 客户端：按 Web 端 route-transport 的规则为每个 /v1/ 请求附加 HMAC-SHA256 签名头。
+// 搜剧影视 接口的 HTTP 客户端：按 Web 端 route-transport 的规则为每个 /v1/ 请求附加 HMAC-SHA256 签名头。
 import { http } from '@kit.NetworkKit';
 import { HmacSha256 } from './HmacSha256';
 

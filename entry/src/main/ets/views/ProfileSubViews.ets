@@ -1373,7 +1373,7 @@ export struct SessionsSubView {
 
             if (!this.accAuthed) {
               Column({ space: 10 }) {
-                Text('登录官方账号后，这里会同步你在搜剧AI 中的 AI 找剧会话历史。')
+                Text('登录官方账号后，这里会同步你在官方账号中的 AI 找剧会话历史。')
                   .fontSize(13).fontColor('#9CC4CC').width('100%').lineHeight(19)
                 Button('登录官方账号')
                   .width('100%').height(40).fontSize(13).fontWeight(FontWeight.Bold).fontColor('#031114')

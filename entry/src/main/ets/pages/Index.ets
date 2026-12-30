@@ -296,7 +296,7 @@ export struct Index {
           .zIndex(46)
       }
 
-      // ===== 全局「分享搜剧AI」模态弹层：挂在根 Stack 顶层，完整盖住底部悬浮 Tab 栏 =====
+      // ===== 全局「分享搜剧影视」模态弹层：挂在根 Stack 顶层，完整盖住底部悬浮 Tab 栏 =====
       if (this.globalInviteShare) {
         InviteShareDialog({
           onClose: (): void => { AppStorage.setOrCreate('globalInviteShare', false); },

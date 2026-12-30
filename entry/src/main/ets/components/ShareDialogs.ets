@@ -1,5 +1,5 @@
-// 分享与片单对话框（严格对齐安卓版搜剧AI网页源码的交互与文案）：
-// 1) InviteShareDialog：常用服务「分享」→ 分享搜剧AI（二维码/扫码打开、我的分享码、外部分享链接、复制链接/系统分享、
+// 分享与片单对话框（严格对齐安卓版搜剧影视网页源码的交互与文案）：
+// 1) InviteShareDialog：常用服务「分享」→ 分享搜剧影视（二维码/扫码打开、我的分享码、外部分享链接、复制链接/系统分享、
 //    未登录登录提示卡、发现片单与输入分享码入口）；
 // 2) PlaylistShareDialog：分享片单（POST /v1/playlists/{id}/share-link 生成短链与邀请码）；
 // 3) InputShareCodeDialog：输入分享码查看好友片单（POST /v1/users/invite/open 验证，登录后按 share_code 拉取）；
@@ -211,7 +211,7 @@ struct UnifiedShareCard {
   }
 }
 
-// ==================== 1. 分享搜剧AI（常用服务「分享」） ====================
+// ==================== 1. 分享搜剧影视（常用服务「分享」） ====================
 @Component
 export struct InviteShareDialog {
   onClose: () => void = (): void => {};

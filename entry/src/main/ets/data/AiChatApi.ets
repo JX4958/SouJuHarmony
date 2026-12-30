@@ -1,4 +1,4 @@
-// 搜剧AI 官方「AI智能搜索」聊天接口层：快速模式（fast_v3）与智能模式（yingji/movie-agent）多轮追问。
+// 搜剧影视 官方「AI智能搜索」聊天接口层：快速模式（fast_v3）与智能模式（yingji/movie-agent）多轮追问。
 // 返回结构按官方 bundle（movie-search-thread）1:1 兼容解析，不渲染任何广告位（movie 卡片与 resultGroups 均为真实影片结果）。
 import { AccountApi, PlaylistSummary, ThreadSummary } from './AccountApi';
 import { JsonNode } from '../common/JsonUtil';

@@ -1,4 +1,4 @@
-// 搜剧AI 官方账号、成长配额、片单收藏、扫码登录、邀请分享、站内通知与 AI 会话历史接口层。
+// 搜剧影视 官方账号、成长配额、片单收藏、扫码登录、邀请分享、站内通知与 AI 会话历史接口层。
 // 会话通过服务端下发的 ai_movie_session Cookie 维持，并在 Preferences 持久化，重启后自动恢复登录。
 import { http } from '@kit.NetworkKit';
 import { preferences } from '@kit.ArkData';
@@ -1130,7 +1130,7 @@ export class AccountApi {
   // ===== 检查更新（官方 /v1/app-updates/check 与官方下载页） =====
   static async checkAppUpdate(versionCode: number): Promise<AppUpdateResult> {
     const path: string = '/v1/app-updates/check?platform=android&channel=stable' +
-      '&package_name=com.souju.harmony&version_code=' + versionCode +
+      '&package_name=com.JX.souju&version_code=' + versionCode +
       '&sdk_int=34&abi=arm64-v8a&signer_sha256=0000000000000000000000000000000000000000000000000000000000000000';
     const r: JsonNode = await AccountApi.req('GET', path, undefined, false, 12000);
     const avail: boolean = r.bool('update_available', false);

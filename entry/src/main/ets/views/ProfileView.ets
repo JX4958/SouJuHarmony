@@ -1,6 +1,6 @@
 // 「我的」页（按华为视频「我的」版式重做）：
 // - 官方 HdsNavigation GRADIENT_BLUR 沉浸页头（自动避让状态栏，不与状态栏重合）+ 右上光感通知圆钮；
-// - 最上方头像/昵称支持登录搜剧AI 官方账号（密码登录 / 注册带图形验证码）；
+// - 最上方头像/昵称支持登录搜剧影视 官方账号（密码登录 / 注册带图形验证码）；
 // - 原「AI 找剧助手」位置改为官方成长进度卡（境界徽章雪碧图 + 进度条 + 成长/词元 + 升级预测 + 等级权益弹窗）；
 // - 红框四格区只放「本地（下载的影视）」和「片单（同步官方收藏/片单）」；
 // - 蓝框「常用服务」放扫一扫、分享、通知、会话历史（UI 与鸿蒙深色主题统一）；
@@ -198,7 +198,7 @@ export struct ProfileView {
     this.showFeedback = true;
   }
 
-  // ===== 分享（安卓原版「分享搜剧AI」对话框） =====
+  // ===== 分享（安卓原版「分享搜剧影视」对话框） =====
   private openShare(): void {
     AppStorage.setOrCreate('globalInviteShare', true);
   }
@@ -280,7 +280,7 @@ export struct ProfileView {
     const qrId: string = this.extractQrLoginId(raw);
     if (qrId.length > 0) {
       if (!this.accAuthed) {
-        this.scanResultText = '扫码登录需要先在「我的」页登录你的搜剧AI 官方账号。\n\n二维码内容：\n' + raw;
+        this.scanResultText = '扫码登录需要先在「我的」页登录你的官方账号。\n\n二维码内容：\n' + raw;
         this.showScanResult = true;
         return;
       }
@@ -520,7 +520,7 @@ export struct ProfileView {
           this.submitLogin();
         })
 
-      Text('与搜剧AI 官方账号体系互通，登录后自动同步成长等级、词元额度与片单收藏')
+      Text('与官方账号体系互通，登录后自动同步成长等级、词元额度与片单收藏')
         .fontSize(11)
         .fontColor('#7BA0A8')
         .textAlign(TextAlign.Center)
@@ -1020,7 +1020,7 @@ export struct ProfileView {
         Column() {
           Column({ space: 14 }) {
             Text('扫码登录确认').fontSize(18).fontWeight(FontWeight.Bold).fontColor('#F4FBFF').width('100%').textAlign(TextAlign.Center)
-            Text('有设备正在请求登录你的搜剧AI 账号')
+            Text('有设备正在请求登录你的官方账号')
               .fontSize(13).fontColor('#B4D8DE').width('100%').textAlign(TextAlign.Center)
             Column({ space: 6 }) {
               Text('登录目标').fontSize(12).fontColor('#7FA3AA')

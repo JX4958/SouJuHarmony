@@ -379,7 +379,7 @@ struct SettingsMainPanel {
         }
         .width('100%')
 
-        // 分组 4：应用与服务（仅保留「关于搜剧AI」单一入口）
+        // 分组 4：应用与服务（仅保留「关于搜剧影视」单一入口）
         Column() {
           GroupTitleRow({ iconRes: $r('app.media.ic_sparkle'), label: '应用与服务' })
           Column() {
@@ -526,7 +526,7 @@ struct ProfileEditPanel {
           Column({ space: 14 }) {
             Text('修改头像与昵称需要登录官方正式账号')
               .fontSize(14).fontColor('#CFEAF0').width('100%')
-            Text('登录后可在此同步修改你在搜剧AI 官方账号中的昵称，并查看头像与成长进度。')
+            Text('登录后可在此同步修改你在官方账号中的昵称，并查看头像与成长进度。')
               .fontSize(12).fontColor('#8CAAB1').width('100%').lineHeight(19)
             GlassActionBtn({ label: '登录官方账号', onTap: (): void => { goLoginFromSettings(); } })
           }
@@ -540,7 +540,7 @@ struct ProfileEditPanel {
               .placeholderColor('#6E929A').backgroundColor('#0F171B').borderRadius(14)
               .maxLength(32)
               .onChange((v: string): void => { this.nickInput = v; })
-            Text('昵称将同步保存到搜剧AI 官方服务器并立即生效。')
+            Text('昵称将同步保存到官方服务器并立即生效。')
               .fontSize(11).fontColor('#7FA0A7').width('100%')
             if (this.errMsg.length > 0) {
               Text(this.errMsg).fontSize(12).fontColor('#FF8A8A').width('100%')
@@ -792,7 +792,7 @@ struct ContentPrefPanel {
   }
 }
 
-// ==================== 二级页 4：关于搜剧AI ====================
+// ==================== 二级页 4：关于搜剧影视 ====================
 @Component
 struct UpdatePanel {
   @StorageProp('topPad') topPad: number = 36;

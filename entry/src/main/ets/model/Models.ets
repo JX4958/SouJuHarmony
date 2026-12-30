@@ -1,4 +1,4 @@
-// 搜剧AI 数据模型（字段与 /v1/feed/home、/v1/browse/catalog、/v1/catalog/{id} 返回对齐）。
+// 搜剧影视 数据模型（字段与 /v1/feed/home、/v1/browse/catalog、/v1/catalog/{id} 返回对齐）。
 
 export interface VideoCard {
   id: string;

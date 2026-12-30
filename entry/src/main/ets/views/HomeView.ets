@@ -1043,7 +1043,9 @@ export struct HomeView {
     const n: number = this.banners().length;
     const out: SegItem[] = [];
     for (let i = 0; i < n; i++) {
-      out.push({ key: 'seg_' + i, active: i === this.bannerIdx });
+      const active: boolean = i === this.bannerIdx;
+      // key 带上选中态：ForEach 仅在 key 变化时才重建子项，否则白条高亮不会跟随轮播切换
+      out.push({ key: 'seg_' + i + (active ? '_on' : '_off'), active: active });
     }
     return out;
   }

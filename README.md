@@ -1,6 +1,6 @@
 # 搜剧影视（SouJuHarmony）
 
-把安卓版「搜剧AI」（`com.baipiaozhe`，v0.1.30 / versionCode 31）移植为 HarmonyOS NEXT **纯原生 ArkUI** 应用（全链路无 ArkWeb），视觉与动效参考**华为视频鸿蒙版**，主题色与深色规范取自安卓原版 `.dark` 主题（主色 `#67E8F9` 青色）。
+由安卓版原版客户端（`com.baipiaozhe`，原 v0.1.30 / versionCode 31）移植而来的 HarmonyOS NEXT **纯原生 ArkUI** 应用（全链路无 ArkWeb），视觉与动效参考**华为视频鸿蒙版**，主题色与深色规范取自安卓原版 `.dark` 主题（主色 `#67E8F9` 青色）。
 
 > 当前版本：`1.58`（未签名 HAP，可直接装入 DevEco Studio 模拟器）。
 >

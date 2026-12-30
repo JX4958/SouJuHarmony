@@ -1,7 +1,7 @@
 {
   "app": {
     "bundleName": "com.souju.harmony",
-    "vendor": "souju",
+    "vendor": "JX",
     "versionCode": 58,
     "versionName": "1.58",
     "icon": "$media:layered_image",

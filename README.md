@@ -4,7 +4,7 @@
 
 > 当前版本：`1.58`（未签名 HAP，可直接装入 DevEco Studio 模拟器）。
 >
-> 最新安装包见 GitHub Releases：`SouJu-v1.58-unsigned.hap`（未签名，需使用自己的华为开发者账号重新签名后安装）。
+> 最新安装包见 GitHub Releases：`SouJuYingshi-v1.58-unsigned.hap`（未签名，需使用自己的华为开发者账号重新签名后安装）。
 
 ## 核心特性
 
@@ -54,7 +54,7 @@
 
 ## 构建未签名 HAP
 
-Windows 下直接双击 `build-unsigned.bat`（也可通过环境变量 `DEVECO_HOME` 指定 DevEco Studio 安装目录），产物输出到 `entry/build/default/outputs/default/entry-default-unsigned.hap` 并复制一份到 `dist/SouJu-v1.58-unsigned.hap`。
+Windows 下直接双击 `build-unsigned.bat`（也可通过环境变量 `DEVECO_HOME` 指定 DevEco Studio 安装目录），产物输出到 `entry/build/default/outputs/default/entry-default-unsigned.hap` 并复制一份到 `dist/SouJuYingshi-v1.58-unsigned.hap`。
 
 当前仓库保持无签名配置（根 `build-profile.json5` 的 `signingConfigs` 为空），不包含任何私钥、证书或签名配置；分发后需使用自己的华为开发者账号签名安装。
 

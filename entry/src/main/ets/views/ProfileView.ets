@@ -886,10 +886,6 @@ export struct ProfileView {
                 Image($r('app.media.ic_info'))
                   .width(20).height(20).fillColor('#9CC4CC')
                 Text('帮助和反馈').fontSize(15).fontColor('#F4FBFF').layoutWeight(1)
-                Text(EMAIL)
-                  .fontSize(11)
-                  .fontColor('#5F828A')
-                  .margin({ right: 4 })
                 Image($r('app.media.ic_right')).width(16).height(16).fillColor('#6F939B')
               }
               .width('100%')

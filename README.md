@@ -2,9 +2,9 @@
 
 由安卓版原版客户端（`com.baipiaozhe`，原 v0.1.30 / versionCode 31）移植而来的 HarmonyOS NEXT **纯原生 ArkUI** 应用（全链路无 ArkWeb），视觉与动效参考**华为视频鸿蒙版**，主题色与深色规范取自安卓原版 `.dark` 主题（主色 `#67E8F9` 青色）。
 
-> 当前版本：`1.59`（未签名 HAP，可直接装入 DevEco Studio 模拟器）。
+> 当前版本：`1.59.2`（未签名 HAP，可直接装入 DevEco Studio 模拟器）。
 >
-> 最新安装包见 GitHub Releases：`SouJuYingshi-v1.59-unsigned.hap`（未签名，需使用自己的华为开发者账号重新签名后安装）。
+> 最新安装包见 GitHub Releases：`SouJuYingshi-v1.59.2-unsigned.hap`（未签名，需使用自己的华为开发者账号重新签名后安装）。
 
 ## 核心特性
 
@@ -19,7 +19,7 @@
   1. 点击首页轮播大图或海报 → 海报平滑放大过渡至详情页**顶部内嵌播放器**（非独立全屏播放器跳转）；
   2. 下方先展示骨架屏（标题条、圆点、方块占位）并渐隐，详情信息分块错峰淡入浮入；
   3. 顶部原生 AVPlayer 自动解析并起播第 1 集（封面 → 青色 Loading 圈 → 真实画面 → 自动浮现控制条），支持自动换源队列（12 秒未起播或报错自动切下一线路）、选集切集、页内换源、页内全屏。
-- **华为视频同款播放手势（1.59）**：竖屏/横屏全屏播放画面均支持双击暂停/播放（中央圆形反馈）、长按倍速快进（默认 3x，可在四点评播设置中选 1.5x/2.0x/3.0x，松开恢复原倍速）、左右滑屏调进度（中央时间胶囊 + 进度条，松手生效）；全屏横屏下右半屏上下滑调音量、左半屏上下滑调亮度（调节时中央显示百分比 HUD）。
+- **华为视频同款播放手势（1.59 / 1.59.2）**：竖屏/横屏全屏播放画面均支持双击暂停/播放（中央圆形反馈）、长按倍速快进（默认 3x，可在四点评播设置中选 1.5x/2.0x/3.0x，松开恢复原倍速）、左右滑屏调进度（中央时间胶囊 + 进度条，松手生效）；全屏横屏下右半屏上下滑调音量、左半屏上下滑调亮度（调节时中央显示百分比 HUD）。
 - **原生短剧流**：`ShortDramaView` 纵向 `Swiper` + 原生 AVPlayer 竖屏刷剧，支持预取下一条、上下滑切换、点画面暂停/继续、观看完整短剧。
 
 ## 页面与数据实现
@@ -55,7 +55,7 @@
 
 ## 构建未签名 HAP
 
-Windows 下直接双击 `build-unsigned.bat`（也可通过环境变量 `DEVECO_HOME` 指定 DevEco Studio 安装目录），产物输出到 `entry/build/default/outputs/default/entry-default-unsigned.hap` 并复制一份到 `dist/SouJuYingshi-v1.59-unsigned.hap`。
+Windows 下直接双击 `build-unsigned.bat`（也可通过环境变量 `DEVECO_HOME` 指定 DevEco Studio 安装目录），产物输出到 `entry/build/default/outputs/default/entry-default-unsigned.hap` 并复制一份到 `dist/SouJuYingshi-v1.59.2-unsigned.hap`。
 
 当前仓库保持无签名配置（根 `build-profile.json5` 的 `signingConfigs` 为空），不包含任何私钥、证书或签名配置；分发后需使用自己的华为开发者账号签名安装。
 

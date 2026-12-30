@@ -1417,8 +1417,17 @@ export struct DetailView {
         this.dmSettingsPanel()
       }
       if (this.detailFullScreen && this.showFsSpeedMenu && !this.cardOpening) {
+        // 空白处点击关闭倍速菜单
+        Column()
+          .width('100%')
+          .height('100%')
+          .backgroundColor(Color.Transparent)
+          .zIndex(84)
+          .onClick((): void => {
+            this.showFsSpeedMenu = false;
+          })
         Column({ space: 6 }) {
-          ForEach([0.75, 1, 1.25, 1.5, 2], (sp: number) => {
+          ForEach([0.75, 1, 1.25, 1.5, 2, 3], (sp: number) => {
             Text(sp.toString() + 'x')
               .fontSize(14)
               .fontColor(Math.abs(this.speedMult - sp) < 0.01 ? Theme.ACCENT : '#FFFFFF')
@@ -1432,7 +1441,8 @@ export struct DetailView {
           }, (sp: number) => sp.toString())
         }
         .width(120)
-        .position({ x: this.winW - 210, y: this.screenH - 210 })
+        .padding({ top: 6, bottom: 6 })
+        .position({ x: this.winW - 210, y: this.screenH - 310 })
         .backgroundColor('#D9141E26')
         .borderRadius(14)
         .border({ width: 0.8, color: '#2A3A45' })
@@ -2761,7 +2771,7 @@ export struct DetailView {
               .fontWeight(FontWeight.Medium)
               .fontColor(Theme.ACCENT)
               .onClick((): void => {
-                const list: number[] = [1, 1.25, 1.5, 2, 0.75];
+                const list: number[] = [1, 1.25, 1.5, 2, 3, 0.75];
                 let idx: number = list.indexOf(this.speedMult);
                 this.speedMult = list[(idx + 1) % list.length];
                 this.scheduleHideCtrl();
@@ -2862,16 +2872,19 @@ export struct DetailView {
   gestureHudLayer() {
     if (this.hudMode === 'speed') {
       Column() {
-        Row({ space: 6 }) {
-          Text('▶▶')
-            .fontSize(13)
-            .fontColor('#E6FFFFFF')
+        Row({ space: 5 }) {
+          Image($r('app.media.ic_speed_ff'))
+            .width(15)
+            .height(15)
+            .objectFit(ImageFit.Contain)
+            .fillColor('#F2FFFFFF')
           Text(this.hudTime)
             .fontSize(16)
             .fontWeight(FontWeight.Bold)
             .fontColor('#FFFFFF')
         }
-        .padding({ left: 16, right: 18, top: 8, bottom: 8 })
+        .alignItems(VerticalAlign.Center)
+        .padding({ left: 15, right: 18, top: 8, bottom: 8 })
         .backgroundColor('#99000000')
         .borderRadius(18)
       }
@@ -2899,7 +2912,7 @@ export struct DetailView {
               .width(Math.max(0, Math.min(100, this.hudProgress * 100)).toString() + '%')
               .height(3)
               .borderRadius(1.5)
-              .backgroundColor('#FF8A3C')
+              .backgroundColor(Theme.ACCENT)
           }
           .width(132)
           .height(3)
@@ -5214,6 +5227,7 @@ Row({ space: 14 }) {
                     this.settingPill({label: '1.25x', active: Math.abs(this.speedMult - 1.25) < 0.01, onTapFn: (): void => { this.cycleSpeedValue(1.25); }})
                     this.settingPill({label: '1.5x', active: Math.abs(this.speedMult - 1.5) < 0.01, onTapFn: (): void => { this.cycleSpeedValue(1.5); }})
                     this.settingPill({label: '2.0x', active: Math.abs(this.speedMult - 2) < 0.01, onTapFn: (): void => { this.cycleSpeedValue(2); }})
+                    this.settingPill({label: '3.0x', active: Math.abs(this.speedMult - 3) < 0.01, onTapFn: (): void => { this.cycleSpeedValue(3); }})
                   }
                   Text('长按倍速').fontSize(13).fontColor(Theme.TEXT_2).width('100%').margin({ top: 8 })
                   Flex({ wrap: FlexWrap.Wrap }) {

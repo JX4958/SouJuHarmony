@@ -98,6 +98,23 @@ export class SettingsStore {
     AppStorage.setOrCreate<number>('setDefaultSpeed', v);
   }
 
+  // 长按倍速（播放器手势）：默认 3x，可选 1.5x / 2x / 3x
+  static longPressSpeed(): number {
+    const v: number = SettingsStore.readNum('longPressSpeed', 3);
+    const allow: number[] = [1.5, 2, 3];
+    for (let i = 0; i < allow.length; i++) {
+      if (Math.abs(allow[i] - v) < 0.001) {
+        return allow[i];
+      }
+    }
+    return 3;
+  }
+
+  static setLongPressSpeed(v: number): void {
+    SettingsStore.write('longPressSpeed', v);
+    AppStorage.setOrCreate<number>('setLongPressSpeed', v);
+  }
+
   static linePrefEnabled(): boolean {
     return SettingsStore.readBool('linePrefEnabled', false);
   }

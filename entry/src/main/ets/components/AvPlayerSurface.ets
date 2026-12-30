@@ -22,6 +22,9 @@ export function speedToEnum(mult: number): media.PlaybackSpeed {
   if (mult >= 1.65 && mult < 1.9) {
     return media.PlaybackSpeed.SPEED_FORWARD_1_75_X;
   }
+  if (mult >= 2.5) {
+    return media.PlaybackSpeed.SPEED_FORWARD_3_00_X;
+  }
   if (mult >= 1.9) {
     return media.PlaybackSpeed.SPEED_FORWARD_2_00_X;
   }
@@ -33,6 +36,7 @@ export struct AvPlayerSurface {
   @Prop @Watch('onSrcOrPlayChange') srcUrl: string = '';
   @Prop @Watch('onSrcOrPlayChange') playing: boolean = false;
   @Prop @Watch('onMutedChange') muted: boolean = false;
+  @Prop @Watch('onVolumeChange') volume: number = 1;
   @Prop loop: boolean = false;
   @Prop fillCrop: boolean = false;
   @Prop @Watch('onSpeedMultChange') speedMult: number = 1;
@@ -149,7 +153,6 @@ export struct AvPlayerSurface {
       p.on('error', (err: BusinessError): void => {
         // 5400102 为倍速操作不被当前解码器/状态允许，不是播放源故障，绝不能触发换源
         if (err.code === 5400102) {
-          this.speedMult = 1;
           if (p !== null && (p.state === 'paused' || p.state === 'prepared') && this.playing) {
             this.safePlay();
           }
@@ -260,7 +263,7 @@ export struct AvPlayerSurface {
       // 忽略
     }
     try {
-      p.setVolume(this.muted ? 0 : 1);
+      p.setVolume(this.muted ? 0 : Math.max(0, Math.min(1, this.volume)));
     } catch (e) {
       // 忽略
     }
@@ -290,7 +293,18 @@ export struct AvPlayerSurface {
     const p: media.AVPlayer | null = this.player;
     if (p !== null) {
       try {
-        p.setVolume(this.muted ? 0 : 1);
+        p.setVolume(this.muted ? 0 : Math.max(0, Math.min(1, this.volume)));
+      } catch (e) {
+        // 忽略
+      }
+    }
+  }
+
+  private onVolumeChange(): void {
+    const p: media.AVPlayer | null = this.player;
+    if (p !== null) {
+      try {
+        p.setVolume(this.muted ? 0 : Math.max(0, Math.min(1, this.volume)));
       } catch (e) {
         // 忽略
       }

@@ -289,6 +289,27 @@ export struct DetailView {
   @State danmakuOn: boolean = true;
   @State showDmSettings: boolean = false;
   @State showFsSpeedMenu: boolean = false;
+  // 手势控制（仿华为视频）：双击播放/暂停、长按倍速、横滑进度、全屏竖滑音量/亮度
+  @State volume: number = 1;
+  @State screenBright: number = 0.5;
+  @State longPressSpeed: number = 3;
+  @State hudMode: string = '';
+  @State hudTime: string = '';
+  @State hudPct: number = 0;
+  @State hudProgress: number = 0;
+  @State flashIcon: string = '';
+  private gPanMode: string = '';
+  private gPanStartMs: number = 0;
+  private gPanTargetMs: number = 0;
+  private gPanStartVal: number = 1;
+  private gPanW: number = 360;
+  private gPanH: number = 640;
+  private lpSavedSpeed: number = 1;
+  private lpHolding: boolean = false;
+  private hudTimer: number = -1;
+  private flashTimer: number = -1;
+  private winRef: window.Window | null = null;
+  private brightInit: boolean = false;
   @State dmOpacityVal: number = 100;
   @State danmakuWeight: string = '标准';
   @State danmakuSpeed: string = '标准';
@@ -351,6 +372,7 @@ export struct DetailView {
     this.detailFullScreen = false;
     SettingsStore.init(getContext(this) as common.Context);
     this.speedMult = SettingsStore.defaultSpeed();
+    this.longPressSpeed = SettingsStore.longPressSpeed();
     try {
       const disp = display.getDefaultDisplaySync();
       this.winW = disp.width / disp.densityPixels;
@@ -381,6 +403,9 @@ export struct DetailView {
     if (this.srcSheetTimer >= 0) { clearTimeout(this.srcSheetTimer); this.srcSheetTimer = -1; }
     if (this.commentSheetTimer >= 0) { clearTimeout(this.commentSheetTimer); this.commentSheetTimer = -1; }
     if (this.feedbackSheetTimer >= 0) { clearTimeout(this.feedbackSheetTimer); this.feedbackSheetTimer = -1; }
+    if (this.hudTimer >= 0) { clearTimeout(this.hudTimer); this.hudTimer = -1; }
+    if (this.flashTimer >= 0) { clearTimeout(this.flashTimer); this.flashTimer = -1; }
+    this.restoreBrightness();
     AppStorage.setOrCreate<number>('detailBgScale', 1);
   }
 
@@ -2038,6 +2063,221 @@ export struct DetailView {
     this.scheduleHideCtrl();
   }
 
+  private setLongPressSpeed(v: number): void {
+    this.longPressSpeed = v;
+    SettingsStore.setLongPressSpeed(v);
+  }
+
+  // ===== 播放器手势 =====
+  private ensureWinRef(): void {
+    if (this.winRef !== null) {
+      return;
+    }
+    try {
+      window.getLastWindow(getContext(this)).then((win: window.Window): void => {
+        this.winRef = win;
+        if (!this.brightInit) {
+          this.brightInit = true;
+          try {
+            const props = win.getWindowProperties();
+            if (props.brightness >= 0 && props.brightness <= 1) {
+              this.screenBright = props.brightness;
+            }
+          } catch (e) {
+            // 忽略
+          }
+        }
+      }).catch((): void => {});
+    } catch (e) {
+      // 忽略
+    }
+  }
+
+  private setScreenBrightness(v: number): void {
+    this.screenBright = Math.max(0.02, Math.min(1, v));
+    this.ensureWinRef();
+    if (this.winRef !== null) {
+      try {
+        this.winRef.setWindowBrightness(this.screenBright).catch((): void => {});
+      } catch (e) {
+        // 忽略
+      }
+    }
+  }
+
+  private restoreBrightness(): void {
+    if (this.winRef !== null) {
+      try {
+        this.winRef.setWindowBrightness(-1).catch((): void => {});
+      } catch (e) {
+        // 忽略
+      }
+    }
+    this.screenBright = 0.5;
+    this.brightInit = false;
+  }
+
+  private clearHudSoon(ms: number): void {
+    if (this.hudTimer >= 0) {
+      clearTimeout(this.hudTimer);
+      this.hudTimer = -1;
+    }
+    this.hudTimer = setTimeout((): void => {
+      this.hudMode = '';
+      this.hudTimer = -1;
+    }, ms);
+  }
+
+  private flashCenter(icon: string): void {
+    if (this.flashTimer >= 0) {
+      clearTimeout(this.flashTimer);
+    }
+    this.flashIcon = icon;
+    this.flashTimer = setTimeout((): void => {
+      this.flashIcon = '';
+      this.flashTimer = -1;
+    }, 620);
+  }
+
+  private onSingleTap(): void {
+    if (this.ctrlLocked) {
+      return;
+    }
+    this.toggleCtrl();
+  }
+
+  private onDoubleTap(): void {
+    if (this.playUrl.length === 0 || this.ctrlLocked) {
+      return;
+    }
+    this.playing = !this.playing;
+    this.flashCenter(this.playing ? 'pause' : 'play');
+    this.scheduleHideCtrl();
+  }
+
+  private onLongPressStart(): void {
+    if (this.playUrl.length === 0 || this.ctrlLocked) {
+      return;
+    }
+    this.lpHolding = true;
+    this.lpSavedSpeed = this.speedMult;
+    this.longPressSpeed = SettingsStore.longPressSpeed();
+    this.speedMult = this.longPressSpeed;
+    if (this.hudTimer >= 0) {
+      clearTimeout(this.hudTimer);
+      this.hudTimer = -1;
+    }
+    this.hudMode = 'speed';
+    this.hudTime = this.longPressSpeed.toString() + 'X 快进中';
+  }
+
+  private onLongPressEnd(): void {
+    if (!this.lpHolding) {
+      return;
+    }
+    this.lpHolding = false;
+    this.speedMult = this.lpSavedSpeed;
+    this.clearHudSoon(280);
+  }
+
+  private onPanStart(_e: GestureEvent): void {
+    this.gPanMode = '';
+  }
+
+  private onPanUpdate(e: GestureEvent): void {
+    if (this.playUrl.length === 0 || this.ctrlLocked) {
+      return;
+    }
+    const dx: number = e.offsetX;
+    const dy: number = e.offsetY;
+    if (this.gPanMode.length === 0) {
+      if (Math.abs(dx) < 10 && Math.abs(dy) < 10) {
+        return;
+      }
+      if (Math.abs(dx) >= Math.abs(dy)) {
+        if (this.durMs <= 0) {
+          this.gPanMode = 'ignore';
+          return;
+        }
+        this.gPanMode = 'seek';
+        this.gPanStartMs = Math.min(this.curMs, this.durMs);
+        this.gPanTargetMs = this.gPanStartMs;
+        this.hudMode = 'seek';
+        this.hudTime = fmtPlayTime(this.gPanStartMs) + '/' + fmtPlayTime(this.durMs);
+        this.hudProgress = this.durMs > 0 ? this.gPanStartMs / this.durMs : 0;
+      } else {
+        if (!this.detailFullScreen) {
+          this.gPanMode = 'ignore';
+          return;
+        }
+        let lx: number = this.gPanW / 2;
+        if (e.fingerList !== undefined && e.fingerList.length > 0) {
+          lx = e.fingerList[0].localX;
+        }
+        if (lx >= this.gPanW / 2) {
+          this.gPanMode = 'volume';
+          this.gPanStartVal = this.volume;
+          this.hudMode = 'volume';
+          this.hudPct = Math.round(this.volume * 100);
+          this.hudProgress = this.volume;
+        } else {
+          this.gPanMode = 'brightness';
+          this.ensureWinRef();
+          this.gPanStartVal = this.screenBright;
+          this.hudMode = 'brightness';
+          this.hudPct = Math.round(this.screenBright * 100);
+          this.hudProgress = this.screenBright;
+        }
+      }
+      if (this.hideTimer >= 0) {
+        clearTimeout(this.hideTimer);
+        this.hideTimer = -1;
+      }
+      if (this.hudTimer >= 0) {
+        clearTimeout(this.hudTimer);
+        this.hudTimer = -1;
+      }
+    }
+    const spanPx: number = Math.max(120, this.gPanH * 0.72);
+    if (this.gPanMode === 'seek') {
+      const spanMs: number = Math.max(30000, Math.min(this.durMs * 0.4, 600000));
+      const delta: number = dx / Math.max(180, this.gPanW) * spanMs;
+      const target: number = Math.max(0, Math.min(this.durMs, this.gPanStartMs + delta));
+      this.gPanTargetMs = target;
+      this.hudTime = fmtPlayTime(target) + '/' + fmtPlayTime(this.durMs);
+      this.hudProgress = this.durMs > 0 ? target / this.durMs : 0;
+    } else if (this.gPanMode === 'volume') {
+      const nv: number = Math.max(0, Math.min(1, this.gPanStartVal - dy / spanPx));
+      this.volume = nv;
+      this.hudPct = Math.round(nv * 100);
+      this.hudProgress = nv;
+    } else if (this.gPanMode === 'brightness') {
+      const nv: number = Math.max(0.02, Math.min(1, this.gPanStartVal - dy / spanPx));
+      this.setScreenBrightness(nv);
+      this.hudPct = Math.round(nv * 100);
+      this.hudProgress = nv;
+    }
+  }
+
+  private onPanEnd(_e: GestureEvent): void {
+    const mode: string = this.gPanMode;
+    this.gPanMode = '';
+    if (mode === 'seek') {
+      this.sendSeek(this.gPanTargetMs);
+      this.clearHudSoon(520);
+    } else if (mode === 'volume' || mode === 'brightness') {
+      this.clearHudSoon(760);
+    }
+    if (!this.ctrlLocked) {
+      this.scheduleHideCtrl();
+    }
+  }
+
+  private onPanCancel(): void {
+    this.gPanMode = '';
+    this.clearHudSoon(200);
+  }
+
   private setRatioMode(mode: string): void {
     this.ratioMode = mode;
     if (mode === 'fill') {
@@ -2347,6 +2587,7 @@ export struct DetailView {
         srcUrl: this.playUrl,
         playing: this.playing,
         fillCrop: this.ratioMode === 'fill',
+        volume: this.volume,
         speedMult: this.speedMult,
         seekCmd: this.seekCmd,
         onProgress: (cur: number, dur: number): void => {
@@ -2365,7 +2606,6 @@ export struct DetailView {
         },
         onError: (code: number, msg: string): void => {
           if (code === 5400102) {
-            this.speedMult = 1;
             return;
           }
           this.playErrorDetail = 'code=' + code.toString() + ' ' + msg;
@@ -2540,7 +2780,6 @@ export struct DetailView {
           .padding({ left: 14, right: 14, bottom: 12, top: 30 })
           .linearGradient({ angle: 180, colors: [['#00000000', 0.0], ['#4D000000', 0.5], ['#A6000000', 1.0]] })
           .alignItems(VerticalAlign.Center)
-          .onClick((): void => {})
         }
         .width('100%')
         .height('100%')
@@ -2580,13 +2819,157 @@ export struct DetailView {
         .hitTestBehavior(HitTestMode.Transparent)
         .zIndex(2)
       }
+
+      // 手势 HUD 层
+      this.gestureHudLayer()
     }
     .width('100%')
     .height(this.detailFullScreen ? '100%' : Math.round(this.winW * 9 / 16))
       .opacity(1)
     .backgroundColor('#000000')
     .clip(true)
-    .onClick((): void => { this.toggleCtrl(); })
+    .onAreaChange((_oldArea: Area, newArea: Area): void => {
+      const w: number = Number(newArea.width);
+      const h: number = Number(newArea.height);
+      if (w > 0) {
+        this.gPanW = w;
+      }
+      if (h > 0) {
+        this.gPanH = h;
+      }
+    })
+    .gesture(
+      GestureGroup(GestureMode.Exclusive,
+        LongPressGesture({ repeat: false, duration: 360 })
+          .onAction((_event: GestureEvent): void => { this.onLongPressStart(); })
+          .onActionEnd((_event: GestureEvent): void => { this.onLongPressEnd(); })
+          .onActionCancel((): void => { this.onLongPressEnd(); }),
+        PanGesture({ fingers: 1, direction: PanDirection.All, distance: 8 })
+          .onActionStart((event: GestureEvent): void => { this.onPanStart(event); })
+          .onActionUpdate((event: GestureEvent): void => { this.onPanUpdate(event); })
+          .onActionEnd((event: GestureEvent): void => { this.onPanEnd(event); })
+          .onActionCancel((): void => { this.onPanCancel(); }),
+        TapGesture({ count: 2 })
+          .onAction((): void => { this.onDoubleTap(); }),
+        TapGesture({ count: 1 })
+          .onAction((): void => { this.onSingleTap(); })
+      )
+    )
+  }
+
+  // ===== 手势 HUD（进度 / 音量 / 亮度 / 长按倍速 / 双击播放暂停） =====
+  @Builder
+  gestureHudLayer() {
+    if (this.hudMode === 'speed') {
+      Column() {
+        Row({ space: 6 }) {
+          Text('▶▶')
+            .fontSize(13)
+            .fontColor('#E6FFFFFF')
+          Text(this.hudTime)
+            .fontSize(16)
+            .fontWeight(FontWeight.Bold)
+            .fontColor('#FFFFFF')
+        }
+        .padding({ left: 16, right: 18, top: 8, bottom: 8 })
+        .backgroundColor('#99000000')
+        .borderRadius(18)
+      }
+      .width('100%')
+      .height('100%')
+      .justifyContent(FlexAlign.Start)
+      .alignItems(HorizontalAlign.Center)
+      .padding({ top: this.detailFullScreen ? 64 : 18 })
+      .hitTestBehavior(HitTestMode.None)
+      .zIndex(22)
+    } else if (this.hudMode === 'seek') {
+      Column() {
+        Column({ space: 12 }) {
+          Text(this.hudTime)
+            .fontSize(22)
+            .fontWeight(FontWeight.Bold)
+            .fontColor('#FFFFFF')
+          Stack({ alignContent: Alignment.Start }) {
+            Row()
+              .width('100%')
+              .height(3)
+              .borderRadius(1.5)
+              .backgroundColor('#4DFFFFFF')
+            Row()
+              .width(Math.max(0, Math.min(100, this.hudProgress * 100)).toString() + '%')
+              .height(3)
+              .borderRadius(1.5)
+              .backgroundColor('#FF8A3C')
+          }
+          .width(132)
+          .height(3)
+        }
+        .padding({ left: 22, right: 22, top: 16, bottom: 16 })
+        .backgroundColor('#B3000000')
+        .borderRadius(12)
+      }
+      .width('100%')
+      .height('100%')
+      .justifyContent(FlexAlign.Center)
+      .alignItems(HorizontalAlign.Center)
+      .hitTestBehavior(HitTestMode.None)
+      .zIndex(22)
+    } else if (this.hudMode === 'volume' || this.hudMode === 'brightness') {
+      Column() {
+        Column({ space: 8 }) {
+          Text(this.hudMode === 'volume' ? '音量' : '亮度')
+            .fontSize(12)
+            .fontColor('#B8FFFFFF')
+          Text(this.hudPct.toString() + '%')
+            .fontSize(22)
+            .fontWeight(FontWeight.Bold)
+            .fontColor('#FFFFFF')
+          Stack({ alignContent: Alignment.Start }) {
+            Row()
+              .width('100%')
+              .height(3)
+              .borderRadius(1.5)
+              .backgroundColor('#4DFFFFFF')
+            Row()
+              .width(Math.max(0, Math.min(100, this.hudProgress * 100)).toString() + '%')
+              .height(3)
+              .borderRadius(1.5)
+              .backgroundColor(Theme.ACCENT)
+          }
+          .width(112)
+          .height(3)
+        }
+        .padding({ left: 20, right: 20, top: 14, bottom: 16 })
+        .backgroundColor('#B3000000')
+        .borderRadius(12)
+      }
+      .width('100%')
+      .height('100%')
+      .justifyContent(FlexAlign.Center)
+      .alignItems(HorizontalAlign.Center)
+      .hitTestBehavior(HitTestMode.None)
+      .zIndex(22)
+    }
+    if (this.flashIcon.length > 0) {
+      Column() {
+        Stack({ alignContent: Alignment.Center }) {
+          Image(this.flashIcon === 'pause' ? $r('app.media.ic_fs_pause') : $r('app.media.ic_fs_play'))
+            .width(34)
+            .height(34)
+            .objectFit(ImageFit.Contain)
+        }
+        .width(72)
+        .height(72)
+        .borderRadius(36)
+        .backgroundColor('#66000000')
+      }
+      .width('100%')
+      .height('100%')
+      .justifyContent(FlexAlign.Center)
+      .alignItems(HorizontalAlign.Center)
+      .hitTestBehavior(HitTestMode.None)
+      .zIndex(21)
+    }
   }
 
   // ===== 骨架屏（还原参考视频中的骨架元素排布） =====
@@ -2901,12 +3284,12 @@ Row({ space: 14 }) {
       .width('100%')
       .padding({ left: 22, right: 22, top: 42, bottom: 14 })
       .linearGradient({ angle: 180, colors: [['#00000000', 0.0], ['#4D000000', 0.42], ['#B8000000', 1.0]] })
-      .onClick((): void => {})
     }
     .width('100%')
     .height('100%')
     .justifyContent(FlexAlign.Start)
     .zIndex(10)
+    .hitTestBehavior(HitTestMode.Transparent)
   }
 
   @Builder
@@ -4832,6 +5215,13 @@ Row({ space: 14 }) {
                     this.settingPill({label: '1.5x', active: Math.abs(this.speedMult - 1.5) < 0.01, onTapFn: (): void => { this.cycleSpeedValue(1.5); }})
                     this.settingPill({label: '2.0x', active: Math.abs(this.speedMult - 2) < 0.01, onTapFn: (): void => { this.cycleSpeedValue(2); }})
                   }
+                  Text('长按倍速').fontSize(13).fontColor(Theme.TEXT_2).width('100%').margin({ top: 8 })
+                  Flex({ wrap: FlexWrap.Wrap }) {
+                    this.settingPill({label: '1.5x', active: Math.abs(this.longPressSpeed - 1.5) < 0.01, onTapFn: (): void => { this.setLongPressSpeed(1.5); }})
+                    this.settingPill({label: '2.0x', active: Math.abs(this.longPressSpeed - 2) < 0.01, onTapFn: (): void => { this.setLongPressSpeed(2); }})
+                    this.settingPill({label: '3.0x', active: Math.abs(this.longPressSpeed - 3) < 0.01, onTapFn: (): void => { this.setLongPressSpeed(3); }})
+                  }
+                  Text('长按画面按所选倍速快进，松开恢复原倍速（默认 3.0x）').fontSize(11).fontColor(Theme.TEXT_3).width('100%').margin({ top: 2 })
                   Text('画面比例').fontSize(13).fontColor(Theme.TEXT_2).width('100%').margin({ top: 8 })
                   Flex({ wrap: FlexWrap.Wrap }) {
                     this.settingPill({label: '适应', active: this.ratioMode === 'fit', onTapFn: (): void => { this.setRatioMode('fit'); }})

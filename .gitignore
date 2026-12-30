@@ -1,0 +1,32 @@
+# Dependencies & caches
+node_modules/
+oh_modules/
+.hvigor/
+.idea/
+
+# Build outputs
+**/build/
+**/.cxx/
+local.properties
+build-log.txt
+
+# Release artifacts (kept locally, not in source repo)
+dist/
+*.hap
+*.hsp
+*.app
+*.har
+
+# Signing material (never upload)
+*.p12
+*.p7b
+*.cer
+*.jks
+*.keystore
+*.pem
+*.key
+
+# IDE / OS temp files
+*.iml
+.DS_Store
+Thumbs.db

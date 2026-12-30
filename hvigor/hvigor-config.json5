@@ -1,0 +1,11 @@
+{
+  // hvigor 模型版本必须与根 oh-package.json5 的 modelVersion 完全一致，
+  // 否则 hvigor 会报 INCONSISTENT_MODEL_VERSION。
+  // 本机 hvigor 6.26.9 的 CURRENT_MODEL_VERSION = 26.0.0、MINIMUM_MODEL_VERSION = 5.0.0。
+  "modelVersion": "26.0.0",
+  "dependencies": {},
+  "execution": {},
+  "logging": {},
+  "debugging": {},
+  "nodeOptions": {}
+}

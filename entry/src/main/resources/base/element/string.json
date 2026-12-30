@@ -1,0 +1,16 @@
+{
+  "string": [
+    {
+      "name": "module_desc",
+      "value": "搜剧AI HarmonyOS 移植版主模块"
+    },
+    {
+      "name": "EntryAbility_desc",
+      "value": "搜剧AI：AI找剧与影视片库"
+    },
+    {
+      "name": "EntryAbility_label",
+      "value": "搜剧AI"
+    }
+  ]
+}

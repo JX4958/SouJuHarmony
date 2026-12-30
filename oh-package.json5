@@ -1,0 +1,11 @@
+{
+  "modelVersion": "26.0.0",
+  "name": "souju-harmony",
+  "version": "0.1.30",
+  "description": "搜剧AI HarmonyOS 移植版（未签名 HAP）",
+  "main": "",
+  "author": "",
+  "license": "MIT",
+  "dependencies": {},
+  "devDependencies": {}
+}

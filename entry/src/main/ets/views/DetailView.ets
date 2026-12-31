@@ -5,6 +5,7 @@
 //    点击选集方块直接在顶部播放器切集，支持换源、倍速、进度拖动与页内全屏（复用同一播放器不中断）。
 import { display, promptAction, window, KeyboardAvoidMode } from '@kit.ArkUI';
 import { common } from '@kit.AbilityKit';
+import { deviceInfo } from '@kit.BasicServicesKit';
 import { Theme } from '../common/Theme';
 import { Router } from '../common/Router';
 import { actorsLine, chunkCards, detailMeta, fillerCount, posterSub } from '../common/Format';
@@ -401,9 +402,18 @@ export struct DetailView {
     } catch (e) {
       this.winW = 390;
     }
+    // 平板双栏评论输入由侧栏按 kbHeight 手动收缩避让，关闭系统整页 OFFSET 平移
+    if (this.winW >= 840 && this.winW > this.screenH) {
+      try {
+        this.getUIContext().setKeyboardAvoidMode(KeyboardAvoidMode.NONE);
+      } catch (e) {
+        // 忽略
+      }
+    }
     this.lastHeroRouteId = this.routeId;
     this.startHeroEnter();
     this.load();
+    this.loadComments();
   }
 
   aboutToDisappear(): void {
@@ -1352,10 +1362,35 @@ export struct DetailView {
     }
   }
 
+  // 平板横屏（宽 >= 840vp 且横屏）：参照华为视频平板详情页 lg 断点，左侧播放器+简介/选集/猜你喜欢，右侧 360vp 评论栏
+  private tabletWide(): boolean {
+    return !this.detailFullScreen && !this.cardOpening && this.winW >= 840 && this.winW > this.screenH;
+  }
+
+  private playerBoxHeight(): number {
+    if (this.detailFullScreen) {
+      return 0;
+    }
+    const colW: number = this.tabletWide() ? Math.max(360, this.winW - 360) : this.winW;
+    return Math.round(colW * 9 / 16);
+  }
+
+  private isTabletDevice(): boolean {
+    try {
+      const t: string = deviceInfo.deviceType;
+      return t === 'tablet' || t === '2in1' || t === 'fold';
+    } catch (e) {
+      return false;
+    }
+  }
+
   private applyFsWindow(enter: boolean): void {
     try {
       window.getLastWindow(getContext(this)).then((win: window.Window): void => {
-        win.setPreferredOrientation(enter ? window.Orientation.LANDSCAPE : window.Orientation.PORTRAIT).then((): void => {}).catch((): void => {});
+        // 平板/2in1 保持系统当前方向，不锁定竖屏或横屏：退出全屏/离开详情时不再把平板强行转成竖屏
+        if (!this.isTabletDevice()) {
+          win.setPreferredOrientation(enter ? window.Orientation.LANDSCAPE : window.Orientation.PORTRAIT).then((): void => {}).catch((): void => {});
+        }
         win.setWindowSystemBarEnable(enter ? [] : ['status', 'navigation']).then((): void => {}).catch((): void => {});
       }).catch((): void => {});
     } catch (e) {
@@ -1451,45 +1486,34 @@ export struct DetailView {
         .opacity(this.cardOpening ? 1 : this.cardBgAlpha)
         .hitTestBehavior(HitTestMode.None)
       Column() {
-        // 非全屏时状态栏避让（卡片伸缩时按卡片高度比例插值，小卡片时顶部即画面）
-        if (!this.detailFullScreen) {
-          Blank().height(this.cardOpening ? Math.round(this.topPad * this.cardExpandT) : this.topPad)
-        }
-
-        // ===== 顶部原生播放器框（Hero 放大展开动画载体） =====
-        this.playerBox()
-
-        // ===== 下方详情内容（非全屏显示） =====
-        if (!this.detailFullScreen) {
-          Stack({ alignContent: Alignment.Top }) {
-          if (this.err.length > 0 && this.detail.title.length === 0) {
-            Column({ space: 12 }) {
-              Text(this.err)
-                .fontSize(14)
-                .fontColor(Theme.TEXT_2)
-              Text('点击重试')
-                .fontSize(13)
-                .fontColor(Theme.ACCENT_TEXT)
-                .backgroundColor(Theme.ACCENT)
-                .borderRadius(16)
-                .padding({ left: 20, right: 20, top: 8, bottom: 8 })
-                .onClick((): void => {
-                  this.load();
-                })
+        if (this.tabletWide()) {
+          // 平板横屏详情页：主内容区（播放器 + 剧集信息/选集/猜你喜欢） + 右侧评论侧栏（键盘弹出时整体收缩到键盘上方）
+          Row() {
+            Column() {
+              Blank().height(this.topPad)
+              this.playerBox()
+              this.detailBody()
             }
-            .width('100%')
-            .padding({ top: 60 })
-          } else if (this.skeletonVisible || this.detail.title.length === 0) {
-            // 骨架屏（与视频一致：标题条 + 5 圆点 + 6 方块 + 2 横卡）
-            this.skeletonBlock()
-          } else {
-            this.realDetail()
-          }
+            .layoutWeight(1)
+            .height('100%')
+            this.tabletSidePanel()
           }
           .width('100%')
-          .layoutWeight(1)
-          .clip(true)
-          .opacity(this.cardOpening ? 1 : this.detailAlpha)
+          .height('100%')
+          .alignItems(VerticalAlign.Top)
+        } else {
+          // 非全屏时状态栏避让（卡片伸缩时按卡片高度比例插值，小卡片时顶部即画面）
+          if (!this.detailFullScreen) {
+            Blank().height(this.cardOpening ? Math.round(this.topPad * this.cardExpandT) : this.topPad)
+          }
+
+          // ===== 顶部原生播放器框（Hero 放大展开动画载体） =====
+          this.playerBox()
+
+          // ===== 下方详情内容（非全屏显示） =====
+          if (!this.detailFullScreen) {
+            this.detailBody()
+          }
         }
       }
       .width(this.cardOpening ? this.winW : '100%')
@@ -1576,6 +1600,16 @@ export struct DetailView {
     }
     .width('100%')
     .height('100%')
+    .onAreaChange((_o: Area, n: Area): void => {
+      const w: number = Router.toVp(n.width);
+      const h: number = Router.toVp(n.height);
+      if (w > 100 && Math.abs(w - this.winW) > 2) {
+        this.winW = w;
+      }
+      if (h > 100 && Math.abs(h - this.screenH) > 2) {
+        this.screenH = h;
+      }
+    })
   }
 
   // ==================== 新增交互逻辑 ====================
@@ -3118,7 +3152,7 @@ export struct DetailView {
       this.gestureHudLayer()
     }
     .width('100%')
-    .height(this.detailFullScreen ? '100%' : Math.round(this.winW * 9 / 16))
+    .height(this.detailFullScreen ? '100%' : this.playerBoxHeight())
       .opacity(1)
     .backgroundColor('#000000')
     .clip(true)
@@ -3762,7 +3796,11 @@ Row({ space: 14 }) {
             .margin({ right: 8 })
             .onClick((): void => { this.toggleDetailCommentLike(p.item); })
             Row({ space: 4 }) {
-              Text('↩  回复')
+              Image($r('app.media.ic_reply_line'))
+                .width(15)
+                .height(15)
+                .objectFit(ImageFit.Contain)
+              Text('回复')
                 .fontSize(11)
                 .fontColor('#C4D2D8')
             }
@@ -3884,6 +3922,215 @@ Row({ space: 14 }) {
     .alignItems(HorizontalAlign.Center)
     .layoutWeight(1)
     .onClick(p.onTapFn)
+  }
+
+  @Builder
+  detailBody() {
+    Stack({ alignContent: Alignment.Top }) {
+      if (this.err.length > 0 && this.detail.title.length === 0) {
+        Column({ space: 12 }) {
+          Text(this.err)
+            .fontSize(14)
+            .fontColor(Theme.TEXT_2)
+          Text('点击重试')
+            .fontSize(13)
+            .fontColor(Theme.ACCENT_TEXT)
+            .backgroundColor(Theme.ACCENT)
+            .borderRadius(16)
+            .padding({ left: 20, right: 20, top: 8, bottom: 8 })
+            .onClick((): void => {
+              this.load();
+            })
+        }
+        .width('100%')
+        .padding({ top: 60 })
+      } else if (this.skeletonVisible || this.detail.title.length === 0) {
+        this.skeletonBlock()
+      } else {
+        this.realDetail()
+      }
+    }
+    .width('100%')
+    .layoutWeight(1)
+    .clip(true)
+    .opacity(this.cardOpening ? 1 : this.detailAlpha)
+  }
+
+  // 平板横屏右侧评论栏：参照华为视频平板详情页「右侧边栏显示全部评论 + 写评论」
+  @Builder
+  tabletSidePanel() {
+    Column() {
+      Blank().height(this.topPad)
+      Row() {
+        Text('简介')
+          .fontSize(16)
+          .fontWeight(FontWeight.Bold)
+          .fontColor(Theme.TEXT)
+          .layoutWeight(1)
+        Text('评论 ' + String(this.cmTotal))
+          .fontSize(12)
+          .fontColor(Theme.TEXT_2)
+      }
+      .width('100%')
+      .padding({ left: 20, right: 20, top: 16, bottom: 10 })
+
+      Column({ space: 8 }) {
+        Row({ space: 10 }) {
+          Image(this.coverUrl())
+            .width(46)
+            .height(62)
+            .objectFit(ImageFit.Cover)
+            .borderRadius(8)
+            .backgroundColor(Theme.CARD)
+          Column({ space: 4 }) {
+            Text(this.detail.title.length > 0 ? this.detail.title : '正在加载…')
+              .fontSize(15)
+              .fontWeight(FontWeight.Bold)
+              .fontColor(Theme.TEXT)
+              .maxLines(1)
+              .textOverflow({ overflow: TextOverflow.Ellipsis })
+            Text(this.genreLine() + (this.detail.updateText.length > 0 ? (' · ' + this.detail.updateText) : ''))
+              .fontSize(11.5)
+              .fontColor(Theme.TEXT_2)
+              .maxLines(1)
+              .textOverflow({ overflow: TextOverflow.Ellipsis })
+          }
+          .alignItems(HorizontalAlign.Start)
+          .layoutWeight(1)
+        }
+        .width('100%')
+        .alignItems(VerticalAlign.Top)
+
+        Text(this.detail.description.length > 0 ? this.detail.description : '暂无剧情简介')
+          .fontSize(12.5)
+          .fontColor('#B8C9CF')
+          .lineHeight(18)
+          .maxLines(4)
+          .textOverflow({ overflow: TextOverflow.Ellipsis })
+          .width('100%')
+      }
+      .width('100%')
+      .alignItems(HorizontalAlign.Start)
+      .padding({ left: 20, right: 20, bottom: 14 })
+
+      Divider().color('#1D2B33').strokeWidth(0.8).margin({ left: 20, right: 20 })
+
+      Row() {
+        Text('全部评论')
+          .fontSize(15)
+          .fontWeight(FontWeight.Bold)
+          .fontColor(Theme.TEXT)
+        Text(this.cmTotal > 0 ? ('  共 ' + String(this.cmTotal) + ' 条') : '')
+          .fontSize(11.5)
+          .fontColor(Theme.TEXT_3)
+        Blank()
+        Text('刷新')
+          .fontSize(11.5)
+          .fontColor(Theme.ACCENT)
+          .padding({ left: 8, top: 4, bottom: 4 })
+          .onClick((): void => { this.loadComments(); })
+      }
+      .width('100%')
+      .padding({ left: 20, right: 20, top: 12, bottom: 8 })
+
+      if (this.cmLoading && this.cmList.length === 0) {
+        Column({ space: 8 }) {
+          LoadingProgress().width(26).height(26).color(Theme.ACCENT)
+          Text('正在加载评论…').fontSize(12).fontColor(Theme.TEXT_3)
+        }
+        .layoutWeight(1)
+        .width('100%')
+        .justifyContent(FlexAlign.Center)
+      } else if (this.cmErr.length > 0 && this.cmList.length === 0) {
+        Column({ space: 10 }) {
+          Text(this.cmErr).fontSize(12).fontColor(Theme.TEXT_2).padding({ left: 20, right: 20 })
+          Text('重新加载')
+            .fontSize(12).fontColor(Theme.ACCENT_TEXT).backgroundColor(Theme.ACCENT)
+            .padding({ left: 16, right: 16, top: 6, bottom: 6 }).borderRadius(14)
+            .onClick((): void => { this.loadComments(); })
+        }
+        .layoutWeight(1).width('100%').justifyContent(FlexAlign.Center)
+      } else if (this.cmList.length === 0) {
+        Column({ space: 6 }) {
+          Text('还没有评论')
+            .fontSize(13).fontColor(Theme.TEXT_2)
+          Text('来写第一条吧').fontSize(11.5).fontColor(Theme.TEXT_3)
+        }
+        .layoutWeight(1).width('100%').justifyContent(FlexAlign.Center)
+      } else {
+        List({ space: 10, scroller: this.cmScroller }) {
+          ForEach(this.cmList, (c: CommentItem) => {
+            ListItem() {
+              this.cmCard({ item: c })
+            }
+          }, (c: CommentItem) => c.id)
+        }
+        .scrollBar(BarState.Off)
+        .edgeEffect(EdgeEffect.Spring)
+        .padding({ left: 16, right: 16, top: 2, bottom: 8 })
+        .layoutWeight(1)
+        .width('100%')
+      }
+
+      // 底部写评论区（回复提示 + 输入框 + 发送）
+      Column({ space: 6 }) {
+        if (this.cmReplyName.length > 0) {
+          Row() {
+            Text('正在回复 @' + this.cmReplyName)
+              .fontSize(11.5)
+              .fontColor(Theme.ACCENT)
+              .layoutWeight(1)
+            Text('取消')
+              .fontSize(11.5)
+              .fontColor(Theme.TEXT_3)
+              .onClick((): void => {
+                this.cmReplyId = '';
+                this.cmReplyName = '';
+              })
+          }
+          .width('100%')
+        }
+        Row({ space: 8 }) {
+          TextInput({
+            placeholder: this.cmReplyName.length > 0 ? ('回复 @' + this.cmReplyName + '…') : '写一句刚看完的感受',
+            text: this.cmDraft
+          })
+            .placeholderColor('#778E96')
+            .fontSize(13)
+            .fontColor(Theme.TEXT)
+            .maxLength(120)
+            .height(40)
+            .backgroundColor('#18242B')
+            .borderRadius(10)
+            .padding({ left: 12, right: 12 })
+            .layoutWeight(1)
+            .onChange((v: string): void => { this.onCommentTextChange(v); })
+          Column() {
+            Image($r('app.media.ic_send_plane'))
+              .width(19)
+              .height(19)
+              .objectFit(ImageFit.Contain)
+          }
+          .width(44)
+          .height(40)
+          .borderRadius(10)
+          .backgroundColor(this.cmDraft.trim().length > 0 ? Theme.ACCENT : '#3B6F78')
+          .justifyContent(FlexAlign.Center)
+          .alignItems(HorizontalAlign.Center)
+          .opacity(this.cmSending ? 0.5 : 1)
+          .onClick((): void => { this.submitDetailComment(); })
+        }
+        .width('100%')
+        .alignItems(VerticalAlign.Center)
+      }
+      .width('100%')
+      .padding({ left: 16, right: 16, top: 10, bottom: this.bottomPad + 10 })
+      .backgroundColor('#111A20')
+    }
+    .width(360)
+    .height(this.kbHeight > 8 && this.tabletWide() ? ('calc(100% - ' + String(this.kbHeight) + 'vp)') : '100%')
+    .backgroundColor('#0B1216')
+    .border({ width: { left: 0.8 }, color: '#1D2B33' })
   }
 
   @Builder

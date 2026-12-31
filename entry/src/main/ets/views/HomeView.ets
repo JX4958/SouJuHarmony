@@ -76,6 +76,9 @@ export struct HomeView {
   @State chMeta: HomeChannelItem = HOME_CHANNELS[0];
   @State sections: HomeSection[] = fallbackSections();
   @State bannerIdx: number = 0;
+  // 窗口逻辑宽度（vp）：平板/横屏时用于切换轮播比例、网格列数等自适应布局
+  @State winWvp: number = 392;
+  @State winHvp: number = 850;
 
   // 页头与吸顶交接状态
   @State isSticky: boolean = false;
@@ -137,8 +140,9 @@ export struct HomeView {
       const disp = display.getDefaultDisplaySync();
       const screenW: number = disp.width / disp.densityPixels;
       if (screenW > 240) {
-        // 卡片宽取屏宽 0.72，固定不变，右侧自然露出下一张榜卡一角引导横滑
-        this.rankCardWvp = Math.round(screenW * 0.72);
+        this.winWvp = screenW;
+        // 手机取屏宽 0.72 露出下一张榜卡一角；平板限宽，避免单张榜卡占满整屏
+        this.rankCardWvp = screenW >= 640 ? Math.min(340, Math.round(screenW * 0.32)) : Math.round(screenW * 0.72);
       }
     } catch (e) {
       this.rankCardWvp = 284;
@@ -1036,7 +1040,7 @@ export struct HomeView {
       .margin({ bottom: 11 })
     }
     .width('100%')
-    .aspectRatio(1.02)
+    .aspectRatio(this.bannerRatio())
     .onAreaChange((_o: Area, n: Area): void => {
       this.bannerHeightVp = Router.toVp(n.height);
     })
@@ -1044,10 +1048,34 @@ export struct HomeView {
 
   // ===== 复用网格与横滑 Builder =====
 
+  private bannerRatio(): number {
+    // 手机保持通顶方卡电影感；平板/宽屏改为 16:9 横版并限制最大高度，避免占满整屏把下方内容挤到屏幕外
+    if (this.winWvp >= 600) {
+      const maxH: number = Math.min(this.winHvp * 0.58, 440);
+      const h: number = Math.min(this.winWvp * 9 / 16, maxH);
+      return this.winWvp / Math.max(120, h);
+    }
+    return 1.02;
+  }
+
+  private gridCols(): number {
+    if (this.winWvp >= 1000) {
+      return 6;
+    }
+    if (this.winWvp >= 640) {
+      return 5;
+    }
+    return 3;
+  }
+
+  private wideCols(): number {
+    return this.winWvp >= 640 ? 4 : 2;
+  }
+
   @Builder
   posterGrid(cards: VideoCard[], badgeOverride: string = '') {
     Column() {
-      ForEach(chunkCards(cards, 3), (row: VideoCard[], ri: number) => {
+      ForEach(chunkCards(cards, this.gridCols()), (row: VideoCard[], ri: number) => {
         Row({ space: 10 }) {
           ForEach(row, (c: VideoCard) => {
             Column() {
@@ -1061,7 +1089,7 @@ export struct HomeView {
             }
             .layoutWeight(1)
           }, (c: VideoCard) => c.id)
-          ForEach(this.fillerItems(fillerCount(row.length, 3)), (f: FillerItem) => {
+          ForEach(this.fillerItems(fillerCount(row.length, this.gridCols())), (f: FillerItem) => {
             Column().layoutWeight(1)
           }, (f: FillerItem) => 'f_' + row[0].id + '_' + f.key)
         }
@@ -1208,7 +1236,7 @@ export struct HomeView {
   @Builder
   twoColSquare(list: VideoCard[]) {
     Column() {
-      ForEach(chunkCards(this.slice(list, 0, 4), 2), (row: VideoCard[], ri: number) => {
+      ForEach(chunkCards(this.slice(list, 0, this.wideCols() * 2), this.wideCols()), (row: VideoCard[], ri: number) => {
         Row({ space: 12 }) {
           ForEach(row, (c: VideoCard) => {
             Column() {
@@ -1221,7 +1249,7 @@ export struct HomeView {
             }
             .layoutWeight(1)
           }, (c: VideoCard) => 'sq_' + c.id)
-          ForEach(this.fillerItems(fillerCount(row.length, 2)), (f: FillerItem) => {
+          ForEach(this.fillerItems(fillerCount(row.length, this.wideCols())), (f: FillerItem) => {
             Column().layoutWeight(1)
           }, (f: FillerItem) => 'sqf_' + row[0].id + '_' + f.key)
         }
@@ -1237,7 +1265,7 @@ export struct HomeView {
   @Builder
   twoColReserve(list: VideoCard[]) {
     Column() {
-      ForEach(chunkCards(this.slice(list, 0, 4), 2), (row: VideoCard[], ri: number) => {
+      ForEach(chunkCards(this.slice(list, 0, this.wideCols() * 2), this.wideCols()), (row: VideoCard[], ri: number) => {
         Row({ space: 12 }) {
           ForEach(row, (c: VideoCard) => {
             Column() {
@@ -1250,7 +1278,7 @@ export struct HomeView {
             }
             .layoutWeight(1)
           }, (c: VideoCard) => 'rv_' + c.id)
-          ForEach(this.fillerItems(fillerCount(row.length, 2)), (f: FillerItem) => {
+          ForEach(this.fillerItems(fillerCount(row.length, this.wideCols())), (f: FillerItem) => {
             Column().layoutWeight(1)
           }, (f: FillerItem) => 'rvf_' + row[0].id + '_' + f.key)
         }
@@ -1882,6 +1910,16 @@ export struct HomeView {
       }
       .width('100%')
       .height('100%')
+      .onAreaChange((_o: Area, n: Area): void => {
+        const w: number = Router.toVp(n.width);
+        const h: number = Router.toVp(n.height);
+        if (w > 100 && Math.abs(w - this.winWvp) > 2) {
+          this.winWvp = w;
+        }
+        if (h > 100 && Math.abs(h - this.winHvp) > 2) {
+          this.winHvp = h;
+        }
+      })
     }
   }
 }

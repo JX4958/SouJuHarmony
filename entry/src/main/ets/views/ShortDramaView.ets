@@ -24,6 +24,7 @@ export struct ShortDramaView {
   @State loadMoreIng: boolean = false;
   @State hasMore: boolean = true;
   @State progRatio: number = 0;
+  @State winW: number = 392;
 
   private nextCursor: string = '';
   private urlMap: Map<string, string> = new Map<string, string>();
@@ -429,23 +430,30 @@ export struct ShortDramaView {
         .width('100%')
         .height('100%')
       } else {
-        Swiper() {
-          ForEach(this.items, (it: ShortDramaItem, idx: number) => {
-            this.dramaPage(it, idx)
-          }, (it: ShortDramaItem) => it.id)
+        // 平板/宽屏：竖屏短剧内容限制为居中 9:16 画幅，两侧留黑，避免竖视频被横向裁满
+        Column() {
+          Swiper() {
+            ForEach(this.items, (it: ShortDramaItem, idx: number) => {
+              this.dramaPage(it, idx)
+            }, (it: ShortDramaItem) => it.id)
+          }
+          .vertical(true)
+          .loop(false)
+          .indicator(false)
+          .cachedCount(1)
+          .width(this.winW >= 640 ? 460 : '100%')
+          .height('100%')
+          .onChange((index: number): void => {
+            if (index !== this.curIdx) {
+              this.errText = '';
+              this.focusIndex(index);
+            }
+          })
         }
-        .vertical(true)
-        .loop(false)
-        .indicator(false)
-        .cachedCount(1)
         .width('100%')
         .height('100%')
-        .onChange((index: number): void => {
-          if (index !== this.curIdx) {
-            this.errText = '';
-            this.focusIndex(index);
-          }
-        })
+        .alignItems(HorizontalAlign.Center)
+        .justifyContent(FlexAlign.Center)
 
         // 左上「短剧」大标题（通顶悬浮，压在画面上方）
         Row() {
@@ -479,5 +487,11 @@ export struct ShortDramaView {
     .width('100%')
     .height('100%')
     .backgroundColor('#000000')
+    .onAreaChange((_o: Area, n: Area): void => {
+      const w: number = Router.toVp(n.width);
+      if (w > 100 && Math.abs(w - this.winW) > 2) {
+        this.winW = w;
+      }
+    })
   }
 }

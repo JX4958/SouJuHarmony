@@ -111,6 +111,16 @@ export struct CatalogView {
     this.loadList(true);
   }
 
+  private gridCols(): number {
+    if (this.winW >= 1000) {
+      return 6;
+    }
+    if (this.winW >= 640) {
+      return 5;
+    }
+    return 3;
+  }
+
   private fallbackCards(): VideoCard[] {
     const secs = fallbackSections();
     const out: VideoCard[] = [];
@@ -554,7 +564,7 @@ export struct CatalogView {
           })
         } else {
           Column() {
-            ForEach(chunkCards(this.cards, 3), (row: VideoCard[], ri: number) => {
+            ForEach(chunkCards(this.cards, this.gridCols()), (row: VideoCard[], ri: number) => {
               Row({ space: 10 }) {
                 ForEach(row, (c: VideoCard) => {
                   Column() {
@@ -570,7 +580,7 @@ export struct CatalogView {
                   }
                   .layoutWeight(1)
                 }, (c: VideoCard) => c.id)
-                ForEach(this.fillerArr(fillerCount(row.length, 3)), (f: number) => {
+                ForEach(this.fillerArr(fillerCount(row.length, this.gridCols())), (f: number) => {
                   Column()
                     .layoutWeight(1)
                 }, (f: number) => 'fill_' + ri + '_' + f)

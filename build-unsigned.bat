@@ -74,7 +74,7 @@ if not exist "%HAP%" (
 REM Keep a copy outside build\, because DevEco "Clean Project" wipes outputs\.
 set "DIST=%~dp0dist"
 if not exist "%DIST%" mkdir "%DIST%"
-set "COPY=%DIST%\SouJuYingshi-v1.6.4-unsigned.hap"
+set "COPY=%DIST%\SouJuYingshi-v1.6.7-unsigned.hap"
 copy /Y "%HAP%" "%COPY%" >nul
 if errorlevel 1 echo [WARN] could not copy to dist folder
 

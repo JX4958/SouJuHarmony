@@ -9,7 +9,7 @@
 import { pasteboard } from '@kit.BasicServicesKit';
 import { scanBarcode } from '@kit.ScanKit';
 import { systemShare } from '@kit.ShareKit';
-import { promptAction } from '@kit.ArkUI';
+import { promptAction, display } from '@kit.ArkUI';
 import { common } from '@kit.AbilityKit';
 import { Theme } from '../common/Theme';
 import { Router } from '../common/Router';
@@ -40,6 +40,7 @@ const EMAIL: string = 'jx4958@outlook.com';
 @Component
 export struct ProfileView {
   @StorageProp('topPad') topPad: number = 36;
+  @State winW: number = 392;
   @StorageLink('accAuthed') accAuthed: boolean = false;
   @StorageLink('accName') accName: string = '';
   @StorageLink('accSubText') accSubText: string = '';
@@ -649,6 +650,16 @@ export struct ProfileView {
     .border({ width: 1, color: '#3367E8F9' })
   }
 
+  private gridTpl(): string {
+    if (this.winW >= 1000) {
+      return '1fr 1fr 1fr 1fr 1fr 1fr';
+    }
+    if (this.winW >= 640) {
+      return '1fr 1fr 1fr 1fr 1fr';
+    }
+    return '1fr 1fr 1fr';
+  }
+
   build() {
     Stack({ alignContent: Alignment.Center }) {
       HdsGlassScaffold({
@@ -854,7 +865,7 @@ export struct ProfileView {
                     }
                   }, (h: HistoryItem): string => h.id)
                 }
-                .columnsTemplate('1fr 1fr 1fr')
+                .columnsTemplate(this.gridTpl())
                 .columnsGap(10)
                 .rowsGap(12)
                 .width('100%')
@@ -924,6 +935,12 @@ export struct ProfileView {
         .scrollBar(BarState.Off)
         .edgeEffect(EdgeEffect.Spring)
         .backgroundColor(Theme.BG)
+        .onAreaChange((_o: Area, n: Area): void => {
+          const w: number = Router.toVp(n.width);
+          if (w > 100 && Math.abs(w - this.winW) > 2) {
+            this.winW = w;
+          }
+        })
       }
 
       // ==================== 以下均为悬浮弹窗层 ====================

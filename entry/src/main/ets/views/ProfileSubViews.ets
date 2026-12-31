@@ -1295,6 +1295,21 @@ export struct PlaylistSubView {
     .onClick((): void => { this.setVisibility(key); })
   }
 
+  private gridTpl(): string {
+    try {
+      const w: number = display.getDefaultDisplaySync().width / display.getDefaultDisplaySync().densityPixels;
+      if (w >= 1000) {
+        return '1fr 1fr 1fr 1fr 1fr 1fr';
+      }
+      if (w >= 640) {
+        return '1fr 1fr 1fr 1fr 1fr';
+      }
+    } catch (e) {
+      // 默认手机列数
+    }
+    return '1fr 1fr 1fr';
+  }
+
   build() {
     Stack({ alignContent: Alignment.TopStart }) {
       // 列表层常驻挂载：进出片单详情做推入/返回动画时保留实例与滚动位置，不重建不闪加载
@@ -1494,7 +1509,7 @@ export struct PlaylistSubView {
                     }
                   }, (it: SimpleItem): string => it.id)
                 }
-                .columnsTemplate('1fr 1fr 1fr').columnsGap(10).rowsGap(12)
+                .columnsTemplate(this.gridTpl()).columnsGap(10).rowsGap(12)
                 .width('100%')
               }
             }

@@ -2,9 +2,9 @@
 
 由安卓版原版客户端（`com.baipiaozhe`，原 v0.1.30 / versionCode 31）移植而来的 HarmonyOS NEXT **纯原生 ArkUI** 应用（全链路无 ArkWeb），视觉与动效参考**华为视频鸿蒙版**，主题色与深色规范取自安卓原版 `.dark` 主题（主色 `#67E8F9` 青色）。
 
-> 当前版本：`1.6.4`（未签名 HAP，可直接装入 DevEco Studio 模拟器）。
+> 当前版本：`1.6.7`（未签名 HAP，可直接装入 DevEco Studio 模拟器）。
 >
-> 最新安装包见 GitHub Releases：`SouJuYingshi-v1.6.4-unsigned.hap`（未签名，需使用自己的华为开发者账号重新签名后安装）。
+> 最新安装包见 GitHub Releases：`SouJuYingshi-v1.6.7-unsigned.hap`（未签名，需使用自己的华为开发者账号重新签名后安装）。
 
 ## 核心特性
 
@@ -55,7 +55,7 @@
 
 ## 构建未签名 HAP
 
-Windows 下直接双击 `build-unsigned.bat`（也可通过环境变量 `DEVECO_HOME` 指定 DevEco Studio 安装目录），产物输出到 `entry/build/default/outputs/default/entry-default-unsigned.hap` 并复制一份到 `dist/SouJuYingshi-v1.6.4-unsigned.hap`。
+Windows 下直接双击 `build-unsigned.bat`（也可通过环境变量 `DEVECO_HOME` 指定 DevEco Studio 安装目录），产物输出到 `entry/build/default/outputs/default/entry-default-unsigned.hap` 并复制一份到 `dist/SouJuYingshi-v1.6.7-unsigned.hap`。
 
 当前仓库保持无签名配置（根 `build-profile.json5` 的 `signingConfigs` 为空），不包含任何私钥、证书或签名配置；分发后需使用自己的华为开发者账号签名安装。
 

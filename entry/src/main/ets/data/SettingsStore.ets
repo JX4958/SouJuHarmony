@@ -82,6 +82,15 @@ export class SettingsStore {
     }
   }
 
+  // AI 搜剧输入模式：默认「快速」，记住用户切换到「智能」或切回「快速」的选择
+  static aiSearchMode(): string {
+    return SettingsStore.readStr('aiSearchMode', 'fast') === 'thinking' ? 'thinking' : 'fast';
+  }
+
+  static setAiSearchMode(mode: string): void {
+    SettingsStore.write('aiSearchMode', mode === 'thinking' ? 'thinking' : 'fast');
+  }
+
   static defaultSpeed(): number {
     const v: number = SettingsStore.readNum('defaultSpeed', 1);
     const allow: number[] = [1, 1.25, 1.5, 2, 0.75];

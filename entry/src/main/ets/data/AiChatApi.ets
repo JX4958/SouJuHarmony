@@ -342,4 +342,12 @@ export class AiChatApi {
   static async historyThreads(): Promise<ThreadSummary[]> {
     return AccountApi.getThreads();
   }
+
+  static async deleteHistory(threadId: string): Promise<void> {
+    return AccountApi.deleteThread(threadId);
+  }
+
+  static async clearHistory(threadIds: string[]): Promise<void> {
+    return AccountApi.deleteThreads(threadIds);
+  }
 }

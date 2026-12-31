@@ -1745,6 +1745,8 @@ export struct SessionsSubView {
   @State activeTitle: string = '';
   @State chat: ChatLine[] = [];
   @State chatLoading: boolean = false;
+  @State deletingThreadId: string = '';
+  @State clearingThreads: boolean = false;
 
   aboutToAppear(): void {
     AppStorage.setOrCreate<string>('subViewState', '');
@@ -1769,6 +1771,99 @@ export struct SessionsSubView {
     AccountApi.getThreadMessages(t.id)
       .then((c: ChatLine[]): void => { this.chat = c; this.chatLoading = false; })
       .catch((): void => { this.chatLoading = false; });
+  }
+
+  private confirmDeleteThread(t: ThreadSummary): void {
+    if (this.deletingThreadId.length > 0) {
+      return;
+    }
+    AlertDialog.show({
+      title: '删除历史会话',
+      message: '确定删除「' + t.title + '」吗？删除后不可恢复。',
+      autoCancel: true,
+      alignment: DialogAlignment.Center,
+      primaryButton: {
+        value: '取消',
+        fontColor: '#68787D',
+        action: (): void => {}
+      },
+      secondaryButton: {
+        value: '删除',
+        fontColor: '#E5484D',
+        action: (): void => {
+          this.doDeleteThread(t);
+        }
+      }
+    });
+  }
+
+  private doDeleteThread(t: ThreadSummary): void {
+    if (this.deletingThreadId.length > 0) {
+      return;
+    }
+    this.deletingThreadId = t.id;
+    AccountApi.deleteThread(t.id)
+      .then((): void => {
+        this.deletingThreadId = '';
+        this.threads = this.threads.filter((x: ThreadSummary): boolean => x.id !== t.id);
+        if (this.activeThread === t.id) {
+          this.activeThread = '';
+          this.activeTitle = '';
+          this.chat = [];
+        }
+        subToast('已删除历史会话');
+      })
+      .catch((e: Error): void => {
+        this.deletingThreadId = '';
+        subToast('删除失败：' + e.message);
+      });
+  }
+
+  private confirmClearThreads(): void {
+    if (this.threads.length === 0 || this.deletingThreadId.length > 0 || this.clearingThreads) {
+      return;
+    }
+    AlertDialog.show({
+      title: '清空历史会话',
+      message: '确定清空全部 ' + this.threads.length + ' 条历史会话吗？清空后不可恢复。',
+      autoCancel: true,
+      alignment: DialogAlignment.Center,
+      primaryButton: {
+        value: '取消',
+        fontColor: '#68787D',
+        action: (): void => {}
+      },
+      secondaryButton: {
+        value: '清空',
+        fontColor: '#E5484D',
+        action: (): void => {
+          this.doClearThreads();
+        }
+      }
+    });
+  }
+
+  private doClearThreads(): void {
+    if (this.threads.length === 0 || this.clearingThreads) {
+      return;
+    }
+    const ids: string[] = this.threads.map((t: ThreadSummary): string => t.id);
+    this.clearingThreads = true;
+    AccountApi.deleteThreads(ids)
+      .then((): void => {
+        this.clearingThreads = false;
+        this.threads = [];
+        if (ids.indexOf(this.activeThread) >= 0) {
+          this.activeThread = '';
+          this.activeTitle = '';
+          this.chat = [];
+        }
+        subToast('历史会话已清空');
+      })
+      .catch((e: Error): void => {
+        this.clearingThreads = false;
+        subToast('清空失败：' + e.message);
+      });
   }
 
   build() {
@@ -1810,10 +1905,18 @@ export struct SessionsSubView {
         } else {
           // 官方 AI 会话列表
           Column({ space: 10 }) {
-            Row() {
+            Row({ space: 14 }) {
               Text('AI 找剧会话').fontSize(15).fontWeight(FontWeight.Bold).fontColor('#F4FBFF').layoutWeight(1)
               if (this.accAuthed) {
-                Text('刷新').fontSize(12).fontColor(Theme.ACCENT).onClick((): void => { this.loadThreads(); })
+                if (this.threads.length > 0 && !this.loading) {
+                  Text(this.clearingThreads ? '清空中…' : '清空')
+                    .fontSize(12)
+                    .fontColor(this.clearingThreads ? '#6E929A' : '#FF8A8A')
+                    .padding({ top: 4, bottom: 4 })
+                    .onClick((): void => { this.confirmClearThreads(); })
+                }
+                Text('刷新').fontSize(12).fontColor(Theme.ACCENT).padding({ top: 4, bottom: 4 })
+                  .onClick((): void => { this.loadThreads(); })
               }
             }
             .width('100%')
@@ -1843,15 +1946,27 @@ export struct SessionsSubView {
             } else {
               ForEach(this.threads, (t: ThreadSummary) => {
                 Row() {
-                  Column({ space: 4 }) {
-                    Text(t.title).fontSize(14).fontWeight(FontWeight.Medium).fontColor('#F4FBFF').maxLines(1)
-                    Text(t.updatedAt).fontSize(11).fontColor('#7FA3AA')
+                  Row() {
+                    Column({ space: 4 }) {
+                      Text(t.title).fontSize(14).fontWeight(FontWeight.Medium).fontColor('#F4FBFF').maxLines(1)
+                      Text(t.updatedAt).fontSize(11).fontColor('#7FA3AA')
+                    }
+                    .alignItems(HorizontalAlign.Start).layoutWeight(1)
+                    Image($r('app.media.ic_right')).width(14).height(14).fillColor('#6F939B')
                   }
-                  .alignItems(HorizontalAlign.Start).layoutWeight(1)
-                  Image($r('app.media.ic_right')).width(14).height(14).fillColor('#6F939B')
+                  .layoutWeight(1).alignItems(VerticalAlign.Center)
+                  .onClick((): void => { this.openThread(t); })
+                  Stack({ alignContent: Alignment.Center }) {
+                    if (this.deletingThreadId === t.id) {
+                      LoadingProgress().width(16).height(16).color('#7FA3AA')
+                    } else {
+                      Image($r('app.media.ic_trash_line')).width(17).height(17).objectFit(ImageFit.Contain).opacity(0.72)
+                    }
+                  }
+                  .width(34).height(34).margin({ left: 4 })
+                  .onClick((): void => { this.confirmDeleteThread(t); })
                 }
                 .width('100%').padding(14).backgroundColor('#0E161A').borderRadius(12)
-                .onClick((): void => { this.openThread(t); })
               }, (t: ThreadSummary): string => t.id)
             }
           }

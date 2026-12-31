@@ -1124,6 +1124,9 @@ export class AccountApi {
     const out: ThreadSummary[] = [];
     for (let i = 0; i < list.length; i++) {
       const n = list[i];
+      if (n.str('status', 'active') === 'archived') {
+        continue;
+      }
       out.push({
         id: n.str('id', ''),
         title: n.str('title', '未命名会话'),
@@ -1132,6 +1135,23 @@ export class AccountApi {
       });
     }
     return out.filter((t: ThreadSummary): boolean => t.id.length > 0);
+  }
+
+  // 删除（归档）官方 AI 会话：与网页端一致走 /v1/threads/archive 批量归档接口
+  static async deleteThread(threadId: string): Promise<void> {
+    const body: Record<string, Object> = {};
+    body['thread_ids'] = [threadId];
+    await AccountApi.req('POST', '/v1/threads/archive', body, true);
+  }
+
+  // 批量删除（归档）官方 AI 会话，单次最多 100 条，自动分批
+  static async deleteThreads(threadIds: string[]): Promise<void> {
+    for (let i = 0; i < threadIds.length; i += 100) {
+      const chunk: string[] = threadIds.slice(i, i + 100);
+      const body: Record<string, Object> = {};
+      body['thread_ids'] = chunk;
+      await AccountApi.req('POST', '/v1/threads/archive', body, true);
+    }
   }
 
   static async getThreadMessages(threadId: string): Promise<ChatLine[]> {

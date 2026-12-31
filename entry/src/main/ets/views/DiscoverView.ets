@@ -3,13 +3,15 @@
 // 已按用户要求彻底去除官方页面中的「官方靠谱推荐」等一切广告内容，仅展示真实影片结果。
 import { Theme } from '../common/Theme';
 import { Router } from '../common/Router';
-import { HdsGlassScaffold } from '../common/HdsGlass';
+import { HdsGlassScaffold, GlassCircle } from '../common/HdsGlass';
 import { promptAction } from '@kit.ArkUI';
 import { AccountApi, PlaylistSummary, ThreadSummary } from '../data/AccountApi';
 import { AiChatApi, AiMovieItem, AiResultGroup } from '../data/AiChatApi';
 import { ApiException } from '../core/net/SouJuHttp';
 import { LevelBadge } from '../components/LevelBadge';
 import { DiagLog } from '../data/DiagLog';
+import { SettingsStore } from '../data/SettingsStore';
+import { common } from '@kit.AbilityKit';
 
 class ChatMsg {
   id: string = '';
@@ -164,7 +166,7 @@ export struct DiscoverView {
   @State inputText: string = '';
   @State aiBlurRatio: number = 0;
   private aiScrollAccum: number = 0;
-  @State mode: string = 'thinking'; // 'fast' 快速 | 'thinking' 智能
+  @State mode: string = 'fast'; // 'fast' 快速 | 'thinking' 智能（默认快速，用户切换后持久化记住）
   @State messages: ChatMsg[] = [];
   @State sending: boolean = false;
   @State threadId: string = '';
@@ -183,6 +185,8 @@ export struct DiscoverView {
   @State showHistoryDialog: boolean = false;
   @State historyLoading: boolean = false;
   @State historyThreads: ThreadSummary[] = [];
+  @State deletingThreadId: string = '';
+  @State clearingHistory: boolean = false;
 
   @StorageProp('aiQueryTick') @Watch('onAskAi') aiQueryTick: number = 0;
   @StorageProp('aiFocusTick') @Watch('onFocusAi') aiFocusTick: number = 0;
@@ -201,12 +205,19 @@ export struct DiscoverView {
   private seqCounter: number = 0;
 
   aboutToAppear(): void {
+    SettingsStore.init(getContext(this) as common.Context);
+    this.mode = SettingsStore.aiSearchMode();
     AccountApi.ensureGuestSession();
     AccountApi.refreshAll();
   }
 
   aboutToDisappear(): void {
     this.clearTimers();
+  }
+
+  private setAiMode(m: string): void {
+    this.mode = m === 'thinking' ? 'thinking' : 'fast';
+    SettingsStore.setAiSearchMode(this.mode);
   }
 
   private clearTimers(): void {
@@ -524,22 +535,129 @@ export struct DiscoverView {
       });
   }
 
+  private confirmDeleteHistory(t: ThreadSummary): void {
+    if (this.deletingThreadId.length > 0) {
+      return;
+    }
+    AlertDialog.show({
+      title: '删除历史会话',
+      message: '确定删除「' + t.title + '」吗？删除后不可恢复。',
+      autoCancel: true,
+      alignment: DialogAlignment.Center,
+      primaryButton: {
+        value: '取消',
+        fontColor: '#68787D',
+        action: (): void => {}
+      },
+      secondaryButton: {
+        value: '删除',
+        fontColor: '#E5484D',
+        action: (): void => {
+          this.doDeleteHistory(t);
+        }
+      }
+    });
+  }
+
+  private confirmClearHistory(): void {
+    if (this.historyThreads.length === 0 || this.deletingThreadId.length > 0 || this.clearingHistory) {
+      return;
+    }
+    AlertDialog.show({
+      title: '清空历史会话',
+      message: '确定清空全部 ' + this.historyThreads.length + ' 条历史会话吗？清空后不可恢复。',
+      autoCancel: true,
+      alignment: DialogAlignment.Center,
+      primaryButton: {
+        value: '取消',
+        fontColor: '#68787D',
+        action: (): void => {}
+      },
+      secondaryButton: {
+        value: '清空',
+        fontColor: '#E5484D',
+        action: (): void => {
+          this.doClearHistory();
+        }
+      }
+    });
+  }
+
+  private doClearHistory(): void {
+    if (this.historyThreads.length === 0 || this.clearingHistory) {
+      return;
+    }
+    const ids: string[] = this.historyThreads.map((t: ThreadSummary): string => t.id);
+    this.clearingHistory = true;
+    AiChatApi.clearHistory(ids)
+      .then((): void => {
+        this.clearingHistory = false;
+        this.historyThreads = [];
+        if (ids.indexOf(this.threadId) >= 0) {
+          this.clearTimers();
+          if (this.sending) {
+            this.reqSeq++;
+            this.sending = false;
+          }
+          this.messages = [];
+          this.threadId = '';
+          this.previousResponseId = '';
+          this.lastQuery = '';
+          this.inputText = '';
+        }
+        promptAction.showToast({ message: '历史会话已清空', duration: 1600 });
+      })
+      .catch((e: Error): void => {
+        this.clearingHistory = false;
+        promptAction.showToast({ message: '清空失败：' + e.message, duration: 2200 });
+      });
+  }
+
+  private doDeleteHistory(t: ThreadSummary): void {
+    if (this.deletingThreadId.length > 0) {
+      return;
+    }
+    this.deletingThreadId = t.id;
+    AiChatApi.deleteHistory(t.id)
+      .then((): void => {
+        this.deletingThreadId = '';
+        this.historyThreads = this.historyThreads.filter((x: ThreadSummary): boolean => x.id !== t.id);
+        if (this.threadId === t.id) {
+          this.clearTimers();
+          if (this.sending) {
+            this.reqSeq++;
+            this.sending = false;
+          }
+          this.messages = [];
+          this.threadId = '';
+          this.previousResponseId = '';
+          this.lastQuery = '';
+          this.inputText = '';
+        }
+        promptAction.showToast({ message: '已删除历史会话', duration: 1600 });
+      })
+      .catch((e: Error): void => {
+        this.deletingThreadId = '';
+        promptAction.showToast({ message: '删除失败：' + e.message, duration: 2200 });
+      });
+  }
+
   @Builder
   plusMenuBuilder() {
     Menu() {
       MenuItem({ content: '智能 · 高分悬疑片' })
         .onClick((): void => {
-          this.mode = 'thinking';
+          this.setAiMode('thinking');
           this.inputText = '推荐几部高分悬疑电影';
         })
       MenuItem({ content: '快速 · 周星驰作品' })
         .onClick((): void => {
-          this.mode = 'fast';
+          this.setAiMode('fast');
           this.inputText = '周星驰';
         })
       MenuItem({ content: '智能 · 按剧情描述找片' })
         .onClick((): void => {
-          this.mode = 'thinking';
+          this.setAiMode('thinking');
           this.inputText = '主角失忆后卷入连环阴谋的电影';
         })
       MenuItem({ content: '查看历史会话' })
@@ -616,7 +734,7 @@ export struct DiscoverView {
     .border({ width: 1, color: '#1E67E8F9' })
     .alignItems(HorizontalAlign.Start)
     .onClick((): void => {
-      this.mode = m;
+      this.setAiMode(m);
       this.send(title);
     })
   }
@@ -882,7 +1000,7 @@ export struct DiscoverView {
           .borderRadius(15)
           .backgroundColor(this.mode === 'fast' ? Theme.ACCENT : Color.Transparent)
           .onClick((): void => {
-            this.mode = 'fast';
+            this.setAiMode('fast');
           })
 
           Row({ space: 4 }) {
@@ -897,7 +1015,7 @@ export struct DiscoverView {
           .borderRadius(15)
           .backgroundColor(this.mode === 'thinking' ? Theme.ACCENT : Color.Transparent)
           .onClick((): void => {
-            this.mode = 'thinking';
+            this.setAiMode('thinking');
           })
         }
         .padding(3)
@@ -1116,20 +1234,35 @@ export struct DiscoverView {
               .fontColor(Theme.TEXT)
             Blank()
               .layoutWeight(1)
-            Text('✕')
-              .fontSize(18)
-              .fontColor(Theme.TEXT_2)
-              .padding(6)
-              .onClick((): void => {
+            GlassCircle({
+              iconRes: $r('app.media.ic_close_thin'),
+              btnSize: 36,
+              glyphSize: 18,
+              onTap: (): void => {
                 this.showHistoryDialog = false;
-              })
+              }
+            })
           }
           .width('100%')
-          Text('来自官方账号的 AI 找剧会话记录')
-            .fontSize(12)
-            .fontColor(Theme.TEXT_2)
-            .margin({ top: 4, bottom: 12 })
-
+          .alignItems(VerticalAlign.Center)
+          Row() {
+            Text('来自官方账号的 AI 找剧会话记录')
+              .fontSize(12)
+              .fontColor(Theme.TEXT_2)
+              .layoutWeight(1)
+            if (this.historyThreads.length > 0 && !this.historyLoading) {
+              Text(this.clearingHistory ? '清空中…' : '清空')
+                .fontSize(12)
+                .fontColor(this.clearingHistory ? Theme.TEXT_3 : '#FF8A8A')
+                .padding({ left: 10, right: 2, top: 4, bottom: 4 })
+                .onClick((): void => {
+                  this.confirmClearHistory();
+                })
+            }
+          }
+          .width('100%')
+          .alignItems(VerticalAlign.Center)
+          .margin({ top: 4, bottom: 12 })
           if (this.historyLoading) {
             Row({ space: 8 }) {
               LoadingProgress().width(20).height(20).color(Theme.ACCENT)
@@ -1148,29 +1281,50 @@ export struct DiscoverView {
               Column({ space: 8 }) {
                 ForEach(this.historyThreads, (t: ThreadSummary) => {
                   Row() {
-                    Column({ space: 4 }) {
-                      Text(t.title)
-                        .fontSize(14)
-                        .fontColor(Theme.TEXT)
-                        .maxLines(1)
-                        .textOverflow({ overflow: TextOverflow.Ellipsis })
-                      Text(t.updatedAt)
-                        .fontSize(11)
-                        .fontColor(Theme.TEXT_3)
+                    Row() {
+                      Column({ space: 4 }) {
+                        Text(t.title)
+                          .fontSize(14)
+                          .fontColor(Theme.TEXT)
+                          .maxLines(1)
+                          .textOverflow({ overflow: TextOverflow.Ellipsis })
+                        Text(t.updatedAt)
+                          .fontSize(11)
+                          .fontColor(Theme.TEXT_3)
+                      }
+                      .layoutWeight(1)
+                      .alignItems(HorizontalAlign.Start)
+                      Text('›')
+                        .fontSize(18)
+                        .fontColor(Theme.ACCENT)
                     }
                     .layoutWeight(1)
-                    .alignItems(HorizontalAlign.Start)
-                    Text('›')
-                      .fontSize(18)
-                      .fontColor(Theme.ACCENT)
+                    .alignItems(VerticalAlign.Center)
+                    .onClick((): void => {
+                      this.loadThread(t);
+                    })
+                    Stack({ alignContent: Alignment.Center }) {
+                      if (this.deletingThreadId === t.id) {
+                        LoadingProgress().width(16).height(16).color(Theme.TEXT_3)
+                      } else {
+                        Image($r('app.media.ic_trash_line'))
+                          .width(17)
+                          .height(17)
+                          .objectFit(ImageFit.Contain)
+                          .opacity(0.72)
+                      }
+                    }
+                    .width(34)
+                    .height(34)
+                    .margin({ left: 4 })
+                    .onClick((): void => {
+                      this.confirmDeleteHistory(t);
+                    })
                   }
                   .width('100%')
                   .padding(12)
                   .borderRadius(12)
                   .backgroundColor('#172228')
-                  .onClick((): void => {
-                    this.loadThread(t);
-                  })
                 }, (t: ThreadSummary) => t.id)
               }
             }

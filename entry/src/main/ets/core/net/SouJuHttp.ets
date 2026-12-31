@@ -4,10 +4,12 @@ import { HmacSha256 } from './HmacSha256';
 
 export class ApiException extends Error {
   code: number;
+  retryAfter: number;
 
-  constructor(code: number, message: string) {
+  constructor(code: number, message: string, retryAfter: number = 0) {
     super(message);
     this.code = code;
+    this.retryAfter = retryAfter;
   }
 }
 

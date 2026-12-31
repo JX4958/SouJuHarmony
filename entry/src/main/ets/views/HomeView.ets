@@ -85,6 +85,7 @@ export struct HomeView {
 
   // 首页横向推荐数据池
   @State hotPool: VideoCard[] = [];
+  @State hotPoolReady: boolean = false;
   @State poolSeries: VideoCard[] = [];
   @State poolMovie: VideoCard[] = [];
   @State poolAnime: VideoCard[] = [];
@@ -108,13 +109,14 @@ export struct HomeView {
   @State rankFull: VideoCard[] = [];
   @State rankFullLoading: boolean = false;
   @State hwRankGroups: HwRankGroupSpec[] = [];
-  private hwRankLoadedOnce: boolean = false;
+  private hwRankLoading: boolean = false;
   private rankCardWvp: number = 284;
 
   // 精选上拉加载更多 / 更多好片随机推荐
   @State feedMore: VideoCard[] = [];
   @State feedMoreLoading: boolean = false;
   private feedMorePage: number = 1;
+  private feedMoreDone: boolean = false;
   @State feedRandomList: VideoCard[] = [];
   private feedSeed: number = 20261230;
 
@@ -145,9 +147,13 @@ export struct HomeView {
     ReserveStore.init();
     this.loadHome();
     this.loadPools().then(() => {
+      // 等全网真实热播池就绪后再填充下方推荐，保证按热度从高到低排列
       this.appendFeedRandomBatch(18);
+      this.appendFeedRandomBatch(18);
+      if (this.channel === 'rank') {
+        this.loadHwRankGroups();
+      }
     });
-    this.appendFeedRandomBatch(18);
     this.preloadTopicCovers(this.channelItemByKey('recommend'));
   }
 
@@ -208,7 +214,29 @@ export struct HomeView {
     }
   }
 
+  private sortByHeat(list: VideoCard[]): VideoCard[] {
+    const arr: VideoCard[] = list.slice();
+    arr.sort((a: VideoCard, b: VideoCard): number => {
+      const ha: number = a.heatValue !== undefined ? a.heatValue : 0;
+      const hb: number = b.heatValue !== undefined ? b.heatValue : 0;
+      if (hb !== ha) {
+        return hb - ha;
+      }
+      const pa: number = a.playbackCount !== undefined ? a.playbackCount : 0;
+      const pb: number = b.playbackCount !== undefined ? b.playbackCount : 0;
+      return pb - pa;
+    });
+    return arr;
+  }
+
   private async loadPools(): Promise<void> {
+    // 全网热播总榜（不带类型，按最近热度实时排序）作为首页顶部轮播 / 榜单 / 推荐的第一数据源
+    let hot: VideoCard[] = [];
+    try {
+      hot = await this.fetchKind('', '', 'heat_desc', 30);
+    } catch (e) {
+      // 忽略
+    }
     try {
       this.poolSeries = await this.fetchKind('series', '', 'heat_desc', 24);
     } catch (e) {
@@ -224,13 +252,16 @@ export struct HomeView {
     } catch (e) {
       // 忽略
     }
-    // 综合热播池：合并各主类型与首页卡片
-    let all: VideoCard[] = [];
+    // 综合热播池：全网热榜 + 各类型热榜 + 首页楼层卡片，按 heatValue 全局降序（不再按类型拼接固定顺序）
+    let all: VideoCard[] = hot.concat(this.poolSeries, this.poolMovie, this.poolAnime);
     for (let i = 0; i < this.sections.length; i++) {
       all = all.concat(this.sections[i].cards);
     }
-    all = this.poolMovie.concat(this.poolSeries).concat(all).concat(this.poolAnime);
-    this.hotPool = this.dedup(all);
+    const merged: VideoCard[] = this.dedup(all);
+    if (merged.length > 0) {
+      this.hotPool = this.sortByHeat(merged);
+      this.hotPoolReady = true;
+    }
   }
 
   private channelItem(): HomeChannelItem {
@@ -387,7 +418,7 @@ export struct HomeView {
   }
 
   private loadFeedMore(): void {
-    if (this.feedMoreLoading) {
+    if (this.feedMoreLoading || this.feedMoreDone) {
       return;
     }
     this.feedMoreLoading = true;
@@ -396,13 +427,15 @@ export struct HomeView {
       .then((list: VideoCard[]) => {
         this.feedMorePage = next;
         this.feedMore = this.dedup(this.feedMore.concat(list));
+        if (list.length < 18) {
+          this.feedMoreDone = true;
+        }
         if (list.length > 0) {
           this.appendFeedRandomBatch(6);
         }
       })
       .catch(() => {
-        // 网络异常时继续用本地片池随机补充，保证「更多好片」持续可刷
-        this.appendFeedRandomBatch(12);
+        // 网络异常时保留已加载的热榜内容，不再随机塞入旧片
       })
       .finally(() => {
         this.feedMoreLoading = false;
@@ -410,7 +443,7 @@ export struct HomeView {
   }
 
   private feedPool(): VideoCard[] {
-    return this.cleanCards(this.dedup(
+    return this.sortByHeat(this.cleanCards(this.dedup(
       this.allHot()
         .concat(this.poolSeries)
         .concat(this.poolMovie)
@@ -419,16 +452,10 @@ export struct HomeView {
         .concat(this.chCards)
         .concat(this.subA)
         .concat(this.subB)
-    ));
+    )));
   }
 
-  private nextFeedRand(maxExclusive: number): number {
-    // Park-Miller LCG（乘积在 double 安全整数范围内）
-    this.feedSeed = (this.feedSeed * 16807) % 2147483647;
-    return this.feedSeed % maxExclusive;
-  }
-
-  // 追加一批本地+已拉取片池的随机推荐卡片（优先补未出现过的，用完再整体随机续推，不依赖坏掉的分页接口）
+  // 追加一批推荐卡片：按最近热度从高到低依次填充（不再随机洗牌/固定顺序），本地池用尽后分页拉取全网热榜补充
   private appendFeedRandomBatch(count: number): void {
     const pool: VideoCard[] = this.feedPool();
     if (pool.length === 0) {
@@ -438,20 +465,17 @@ export struct HomeView {
     for (let i = 0; i < this.feedRandomList.length; i++) {
       used.add(this.feedRandomList[i].id);
     }
-    let cand: VideoCard[] = pool.filter((c: VideoCard): boolean => !used.has(c.id));
-    if (cand.length < count) {
-      cand = pool.slice();
+    const cand: VideoCard[] = pool.filter((c: VideoCard): boolean => !used.has(c.id));
+    if (cand.length === 0) {
+      if (!this.feedMoreDone && !this.feedMoreLoading) {
+        this.loadFeedMore();
+      }
+      return;
     }
-    // Fisher-Yates 洗牌
-    for (let i = cand.length - 1; i > 0; i--) {
-      const j: number = this.nextFeedRand(i + 1);
-      const tmp: VideoCard = cand[i];
-      cand[i] = cand[j];
-      cand[j] = tmp;
-    }
-    const merged: VideoCard[] = this.feedRandomList.concat(cand.slice(0, count));
-    // 仅追加不截断已有前缀，避免用户浏览位置跳动；超过 240 张时整体截尾保留最新尾部内容
-    this.feedRandomList = merged.length > 240 ? merged.slice(merged.length - 240) : merged;
+    const take: VideoCard[] = cand.slice(0, count);
+    const merged: VideoCard[] = this.feedRandomList.concat(take);
+    // 顺序即热度顺序：只追加不重排；上限 240 张保留热度最高的前 240 张
+    this.feedRandomList = merged.length > 240 ? merged.slice(0, 240) : merged;
   }
 
   // ===== 数据切片辅助 =====
@@ -475,7 +499,7 @@ export struct HomeView {
     for (let i = 0; i < this.sections.length; i++) {
       all = all.concat(this.sections[i].cards);
     }
-    return this.dedup(all).concat(this.poolSeries, this.poolMovie, this.poolAnime);
+    return this.sortByHeat(this.dedup(all).concat(this.poolSeries, this.poolMovie, this.poolAnime));
   }
 
   private slice(list: VideoCard[], start: number, count: number): VideoCard[] {
@@ -863,120 +887,139 @@ export struct HomeView {
   // ===== 通顶大轮播 =====
 
   @Builder
-  bannerBlock() {
-    Stack({ alignContent: Alignment.Bottom }) {
-      Swiper() {
-        ForEach(this.banners(), (c: VideoCard) => {
-          Stack({ alignContent: Alignment.Bottom }) {
-            Image(c.backdropUrl.length > 0 ? c.backdropUrl : c.carouselUrl)
-              .width('100%')
-              .height('100%')
-              .objectFit(ImageFit.Cover)
-              .backgroundColor('#15191D')
-
-            // 顶部柔暗渐变，保证状态栏与「首页」可读
-            Column()
-              .width('100%')
-              .height(170)
-              .linearGradient({ angle: 180, colors: [['#59000000', 0], ['#00000000', 1]] })
-              .hitTestBehavior(HitTestMode.None)
-              .position({ x: 0, y: 0 })
-
-            // 底部向深色首页底色柔和融入
-            Column()
-              .width('100%')
-              .height('52%')
-              .linearGradient({
-                angle: 180,
-                colors: [['#00050708', 0.0], ['#6A050708', 0.52], ['#E6050708', 0.88], ['#FF050708', 1.0]]
-              })
-              .hitTestBehavior(HitTestMode.None)
-
-            Column() {
-              // 居中艺术字片名 Logo（仿华为视频轮播海报字标）
-              Text(c.title)
-                .fontSize(this.artFontSize(c.title))
-                .fontWeight(FontWeight.Bold)
-                .fontStyle(FontStyle.Italic)
-                .letterSpacing(3)
-                .fontColor('#FFFFFF')
-                .textShadow({ radius: 16, color: '#B3000000', offsetX: 0, offsetY: 4 })
-                .maxLines(1)
-                .textOverflow({ overflow: TextOverflow.Ellipsis })
-                .width('88%')
-                .textAlign(TextAlign.Center)
-
-              // 左对齐：题材小方标签 + 一句看点文案
-              Row({ space: 10 }) {
-                Text(this.genreChip(c))
-                  .fontSize(11.5)
-                  .fontColor('#E6FFFFFF')
-                  .backgroundColor('#4D000000')
-                  .borderRadius(5)
-                  .padding({ left: 6, right: 6, top: 3, bottom: 3 })
-                Text(this.bannerLine(c))
-                  .fontSize(13)
-                  .fontColor('#F0FFFFFF')
-                  .maxLines(1)
-                  .textOverflow({ overflow: TextOverflow.Ellipsis })
-                  .layoutWeight(1)
-                  .textShadow({ radius: 6, color: '#80000000' })
-              }
-              .width('100%')
-              .margin({ top: 18 })
-              .padding({ left: Theme.PAGE_PAD, right: Theme.PAGE_PAD })
-
-            }
-            .width('100%')
-            .alignItems(HorizontalAlign.Start)
-            .padding({ bottom: 30 })
-          }
-          .width('100%')
-          .height('100%')
-          .onAreaChange((_o: Area, n: Area): void => {
-            this.bannerRects.set(c.id, [
-              Router.toVp(n.globalPosition.x),
-              Router.toVp(n.globalPosition.y),
-              Router.toVp(n.width),
-              Router.toVp(n.height)
-            ]);
-          })
-          .onClick((event: ClickEvent): void => {
-            // 首页顶部大轮播：整卡从当前轮播矩形撑开（点击瞬间用事件面积校正，避免滚动后缓存偏移）
-            const r: number[] | undefined = this.bannerRects.get(c.id);
-            const cover: string = c.backdropUrl.length > 0 ? c.backdropUrl : c.carouselUrl;
-            let bx: number = r !== undefined ? r[0] : 0;
-            let by: number = r !== undefined ? r[1] : 0;
-            let bw: number = r !== undefined ? r[2] : 0;
-            let bh: number = r !== undefined ? r[3] : 0;
-            if (event !== undefined && event.target !== undefined && event.target.area !== undefined) {
-              const a: Area = event.target.area;
-              const aw: number = Router.toVp(a.width);
-              const ay: number = Router.toVp(a.globalPosition.y);
-              if (aw > 8 && ay > 0) {
-                bx = Router.toVp(a.globalPosition.x);
-                by = ay;
-                bw = aw;
-                bh = Router.toVp(a.height);
-              }
-            }
-            if (bw > 8 && bh > 8) {
-              Router.setHeroSource(cover, bx, by, bw, bh, 0, 'stretch');
-            }
-            Router.pushDetail(c.id);
-          })
-        }, (c: VideoCard) => 'bn_' + c.id)
-      }
-      .autoPlay(true)
-      .interval(5200)
-      .loop(true)
-      .indicator(false)
-      .duration(560)
+  bannerFace(c: VideoCard) {
+    Image(c.backdropUrl.length > 0 ? c.backdropUrl : c.carouselUrl)
       .width('100%')
       .height('100%')
-      .onChange((index: number): void => {
-        this.bannerIdx = index;
+      .objectFit(ImageFit.Cover)
+      .backgroundColor('#15191D')
+
+    // 顶部柔暗渐变，保证状态栏与「首页」可读
+    Column()
+      .width('100%')
+      .height(170)
+      .linearGradient({ angle: 180, colors: [['#59000000', 0], ['#00000000', 1]] })
+      .hitTestBehavior(HitTestMode.None)
+      .position({ x: 0, y: 0 })
+
+    // 底部向深色首页底色柔和融入
+    Column()
+      .width('100%')
+      .height('52%')
+      .linearGradient({
+        angle: 180,
+        colors: [['#00050708', 0.0], ['#6A050708', 0.52], ['#E6050708', 0.88], ['#FF050708', 1.0]]
       })
+      .hitTestBehavior(HitTestMode.None)
+
+    Column() {
+      // 居中艺术字片名 Logo（仿华为视频轮播海报字标）
+      Text(c.title)
+        .fontSize(this.artFontSize(c.title))
+        .fontWeight(FontWeight.Bold)
+        .fontStyle(FontStyle.Italic)
+        .letterSpacing(3)
+        .fontColor('#FFFFFF')
+        .textShadow({ radius: 16, color: '#B3000000', offsetX: 0, offsetY: 4 })
+        .maxLines(1)
+        .textOverflow({ overflow: TextOverflow.Ellipsis })
+        .width('88%')
+        .textAlign(TextAlign.Center)
+
+      // 左对齐：题材小方标签 + 一句看点文案
+      Row({ space: 10 }) {
+        Text(this.genreChip(c))
+          .fontSize(11.5)
+          .fontColor('#E6FFFFFF')
+          .backgroundColor('#4D000000')
+          .borderRadius(5)
+          .padding({ left: 6, right: 6, top: 3, bottom: 3 })
+        Text(this.bannerLine(c))
+          .fontSize(13)
+          .fontColor('#F0FFFFFF')
+          .maxLines(1)
+          .textOverflow({ overflow: TextOverflow.Ellipsis })
+          .layoutWeight(1)
+          .textShadow({ radius: 6, color: '#80000000' })
+      }
+      .width('100%')
+      .margin({ top: 18 })
+      .padding({ left: Theme.PAGE_PAD, right: Theme.PAGE_PAD })
+    }
+    .width('100%')
+    .alignItems(HorizontalAlign.Start)
+    .padding({ bottom: 30 })
+  }
+
+  @Builder
+  bannerBlock() {
+    Stack({ alignContent: Alignment.Bottom }) {
+      if (this.hotPoolReady && this.banners().length > 0) {
+        // 热播池一次性就绪后再挂载 Swiper：避免先渲染兜底列表再整体换数据导致轮播连续快跳
+        Swiper() {
+          ForEach(this.banners(), (c: VideoCard) => {
+            Stack({ alignContent: Alignment.Bottom }) {
+              this.bannerFace(c)
+            }
+            .width('100%')
+            .height('100%')
+            .onAreaChange((_o: Area, n: Area): void => {
+              this.bannerRects.set(c.id, [
+                Router.toVp(n.globalPosition.x),
+                Router.toVp(n.globalPosition.y),
+                Router.toVp(n.width),
+                Router.toVp(n.height)
+              ]);
+            })
+            .onClick((event: ClickEvent): void => {
+              // 首页顶部大轮播：整卡从当前轮播矩形撑开（点击瞬间用事件面积校正，避免滚动后缓存偏移）
+              const r: number[] | undefined = this.bannerRects.get(c.id);
+              const cover: string = c.backdropUrl.length > 0 ? c.backdropUrl : c.carouselUrl;
+              let bx: number = r !== undefined ? r[0] : 0;
+              let by: number = r !== undefined ? r[1] : 0;
+              let bw: number = r !== undefined ? r[2] : 0;
+              let bh: number = r !== undefined ? r[3] : 0;
+              if (event !== undefined && event.target !== undefined && event.target.area !== undefined) {
+                const a: Area = event.target.area;
+                const aw: number = Router.toVp(a.width);
+                const ay: number = Router.toVp(a.globalPosition.y);
+                if (aw > 8 && ay > 0) {
+                  bx = Router.toVp(a.globalPosition.x);
+                  by = ay;
+                  bw = aw;
+                  bh = Router.toVp(a.height);
+                }
+              }
+              if (bw > 8 && bh > 8) {
+                Router.setHeroSource(cover, bx, by, bw, bh, 0, 'stretch');
+              }
+              Router.pushDetail(c.id);
+            })
+          }, (c: VideoCard) => 'bn_' + c.id)
+        }
+        .autoPlay(true)
+        .interval(5200)
+        .loop(true)
+        .indicator(false)
+        .duration(560)
+        .width('100%')
+        .height('100%')
+        .onChange((index: number): void => {
+          this.bannerIdx = index;
+        })
+      } else if (this.banners().length > 0) {
+        // 热播池加载中的静态占位：只展示首张海报，不启动轮播
+        Stack({ alignContent: Alignment.Bottom }) {
+          this.bannerFace(this.banners()[0])
+        }
+        .width('100%')
+        .height('100%')
+        .onClick((): void => {
+          if (this.banners().length > 0) {
+            Router.pushDetail(this.banners()[0].id);
+          }
+        })
+      }
 
       // 通栏均分分段进度条：只在轮播底部渲染一条
       Row({ space: 7 }) {
@@ -1629,6 +1672,9 @@ export struct HomeView {
   }
 
   private loadHwRankGroups(): void {
+    if (this.hwRankLoading) {
+      return;
+    }
     const defs: HwRankGroupSpec[] = this.rankGroupDefs();
     // 先用同类型/题材已有热池预填秒开（不足 5 条的预填先不硬塞，等接口真实数据）
     for (let g = 0; g < defs.length; g++) {
@@ -1638,11 +1684,13 @@ export struct HomeView {
       }
     }
     this.hwRankGroups = defs;
-    if (this.hwRankLoadedOnce) {
-      return;
-    }
-    this.hwRankLoadedOnce = true;
-    this.runHwRankBatches(defs);
+    // 每次进入排行榜都重新拉取全网热榜，保证榜单随最近热度自动更新（不再只加载一次）
+    this.hwRankLoading = true;
+    this.runHwRankBatches(defs).then((): void => {
+      this.hwRankLoading = false;
+    }).catch((): void => {
+      this.hwRankLoading = false;
+    });
   }
 
   private async runHwRankBatches(defs: HwRankGroupSpec[]): Promise<void> {

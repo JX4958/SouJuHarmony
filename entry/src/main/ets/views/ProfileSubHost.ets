@@ -243,6 +243,12 @@ export struct ProfileSubHost {
     }, 425);
   }
 
+  aboutToDisappear(): void {
+    // 整个「我的」子页容器退出（回到个人主页/切换 Tab）时，清掉设置的滚动记忆，下次重新进入设置从顶部开始
+    AppStorage.setOrCreate<boolean>('settingsRestoreScroll', false);
+    AppStorage.setOrCreate<number>('settingsScrollY', 0);
+  }
+
   private onSubBack(): void {
     const vs: string = AppStorage.get<string>('subViewState') ?? '';
     if (this.route === 'playlist' && vs === 'detail') {
@@ -257,11 +263,15 @@ export struct ProfileSubHost {
       (AppStorage.get<string>('subFromSettings') ?? '0') === '1') {
       AppStorage.setOrCreate<string>('subFromSettings', '0');
       AppStorage.setOrCreate<string>('settingsInnerView', 'main');
+      // 从设置进入的子页返回到设置：允许恢复设置页之前的滚动位置
+      AppStorage.setOrCreate<boolean>('settingsRestoreScroll', true);
       AppStorage.setOrCreate<string>('subPageRoute', 'settings');
       return;
     }
     AppStorage.setOrCreate<string>('settingsInnerView', 'main');
     AppStorage.setOrCreate<string>('subFromSettings', '0');
+    AppStorage.setOrCreate<boolean>('settingsRestoreScroll', false);
+    AppStorage.setOrCreate<number>('settingsScrollY', 0);
     Router.backImmediate();
   }
 

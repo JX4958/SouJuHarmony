@@ -11,6 +11,10 @@
     {
       "name": "EntryAbility_label",
       "value": "搜剧影视"
+    },
+    {
+      "name": "download_dir_reason",
+      "value": "用于把缓存的影片保存到系统下载目录的「搜剧影视」文件夹中"
     }
   ]
 }

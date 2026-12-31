@@ -3,7 +3,7 @@
 // 2) 下方先展示骨架屏（圆角条 / 圆点 / 选集方块 / 横卡），随后渐隐并分块错峰浮入真实内容；
 // 3) 顶部原生 AVPlayer 自动解析并起播第 1 集（封面 → LoadingProgress → 视频画面无缝切换），
 //    点击选集方块直接在顶部播放器切集，支持换源、倍速、进度拖动与页内全屏（复用同一播放器不中断）。
-import { display, promptAction, window } from '@kit.ArkUI';
+import { display, promptAction, window, KeyboardAvoidMode } from '@kit.ArkUI';
 import { common } from '@kit.AbilityKit';
 import { Theme } from '../common/Theme';
 import { Router } from '../common/Router';
@@ -25,7 +25,9 @@ import { Store } from '../data/Store';
 import { FavoriteStore } from '../data/FavoriteStore';
 import { DownloadStore, DownloadTask } from '../data/DownloadStore';
 import { fileUri } from '@kit.CoreFileKit';
-import { AccountApi, CommentItem, CommentPage, SimpleItem } from '../data/AccountApi';
+import { AccountApi, CommentItem, CommentPage, PlaylistSummary, SimpleItem } from '../data/AccountApi';
+import { ApiException } from '../core/net/SouJuHttp';
+import { CreatePlaylistDialog } from '../components/ShareDialogs';
 import { pasteboard } from '@kit.BasicServicesKit';
 import { avSession } from '@kit.AVSessionKit';
 import { AvPlayerSurface } from '../components/AvPlayerSurface';
@@ -272,8 +274,24 @@ export struct DetailView {
   private commentSheetTimer: number = -1;
   private feedbackSheetTimer: number = -1;
   @State showDownloadPanel: boolean = false;
-  @State showPlayerSettings: boolean = false;
+  @State @Watch('onSettingsSheetWatch') showPlayerSettings: boolean = false;
+  @State settingsSheetProg: number = 0;
+  private settingsSheetTimer: number = -1;
   @State playerTab: string = 'play';
+  @StorageProp('kbHeight') kbHeight: number = 0;
+
+  // 播放页「收藏」面板：我的收藏 + 我创建的片单 + 底部新建片单
+  @State @Watch('onFavSheetWatch') showFavPanel: boolean = false;
+  @State favSheetProg: number = 0;
+  private favSheetTimer: number = -1;
+  @State favMyPlaylists: PlaylistSummary[] = [];
+  @State favMembers: Record<string, boolean> = {};
+  @State favPlLoading: boolean = false;
+  @State favPlErr: string = '';
+  @State favAddingId: string = '';
+  @State showCreatePl: boolean = false;
+  @State favLoginTick: number = 0;
+  @StorageProp('accAuthed') accAuthed: boolean = false;
 
   // 播放器设置（四点面板）
   @State ratioMode: string = 'fit'; // fit=适应 fill=填满 stretch=拉伸
@@ -332,6 +350,9 @@ export struct DetailView {
   @State cmSending: boolean = false;
   @State cmReplyId: string = '';
   @State cmReplyName: string = '';
+  private cmScroller: Scroller = new Scroller();
+  private pinnedCm: CommentItem | null = null;
+  private pinnedCmTimer: number = -1;
 
   // 反馈表单
   @State fbIssueType: string = 'playback_unavailable';
@@ -403,6 +424,15 @@ export struct DetailView {
     if (this.srcSheetTimer >= 0) { clearTimeout(this.srcSheetTimer); this.srcSheetTimer = -1; }
     if (this.commentSheetTimer >= 0) { clearTimeout(this.commentSheetTimer); this.commentSheetTimer = -1; }
     if (this.feedbackSheetTimer >= 0) { clearTimeout(this.feedbackSheetTimer); this.feedbackSheetTimer = -1; }
+    if (this.settingsSheetTimer >= 0) { clearTimeout(this.settingsSheetTimer); this.settingsSheetTimer = -1; }
+    if (this.favSheetTimer >= 0) { clearTimeout(this.favSheetTimer); this.favSheetTimer = -1; }
+    if (this.pinnedCmTimer >= 0) { clearTimeout(this.pinnedCmTimer); this.pinnedCmTimer = -1; }
+    this.pinnedCm = null;
+    try {
+      this.getUIContext().setKeyboardAvoidMode(KeyboardAvoidMode.OFFSET);
+    } catch (e) {
+      // 忽略
+    }
     if (this.hudTimer >= 0) { clearTimeout(this.hudTimer); this.hudTimer = -1; }
     if (this.flashTimer >= 0) { clearTimeout(this.flashTimer); this.flashTimer = -1; }
     this.restoreBrightness();
@@ -463,14 +493,102 @@ export struct DetailView {
   private onCommentSheetWatch(): void {
     if (this.commentSheetTimer >= 0) { clearTimeout(this.commentSheetTimer); this.commentSheetTimer = -1; }
     if (this.showCommentPanel) {
+      // 评论输入使用手动键盘避让：关闭系统 OFFSET 平移，由输入区按 kbHeight 自行上移，避免提示行被键盘工具栏遮住
+      try {
+        this.getUIContext().setKeyboardAvoidMode(KeyboardAvoidMode.NONE);
+      } catch (e) {
+        // 忽略
+      }
       this.commentSheetProg = 0;
       this.commentSheetTimer = setTimeout((): void => {
         this.commentSheetTimer = -1;
         animateTo({ duration: 280, curve: Curve.Friction }, (): void => { this.commentSheetProg = 1; });
       }, 20);
     } else {
+      try {
+        this.getUIContext().setKeyboardAvoidMode(KeyboardAvoidMode.OFFSET);
+      } catch (e) {
+        // 忽略
+      }
+      this.clearPinnedComment();
       animateTo({ duration: 220, curve: Curve.Friction }, (): void => { this.commentSheetProg = 0; });
       this.commentSheetTimer = setTimeout((): void => { this.commentSheetTimer = -1; }, 230);
+    }
+  }
+
+  private clearPinnedComment(): void {
+    if (this.pinnedCmTimer >= 0) {
+      clearTimeout(this.pinnedCmTimer);
+      this.pinnedCmTimer = -1;
+    }
+    this.pinnedCm = null;
+  }
+
+  private pinMyNewComment(txt: string): void {
+    const author: string = AppStorage.get<string>('accName') ?? '';
+    const avatar: string = AppStorage.get<string>('accAvatarUrl') ?? '';
+    const levelTitle: string = AppStorage.get<string>('accLevelTitle') ?? '';
+    const levelKey: string = AppStorage.get<string>('accIconKey') ?? '';
+    const cm: CommentItem = {
+      id: 'self_' + String(Date.now()),
+      author: author.length > 0 ? author : '我',
+      body: txt,
+      timeText: '刚刚',
+      likeCount: 0,
+      avatarUrl: avatar,
+      levelTitle: levelTitle,
+      levelKey: levelKey
+    };
+    this.clearPinnedComment();
+    this.pinnedCm = cm;
+    this.cmList = [cm].concat(this.cmList.filter((x: CommentItem): boolean => x.id !== cm.id));
+    this.cmTotal = this.cmTotal + 1;
+    setTimeout((): void => {
+      try {
+        this.cmScroller.scrollToIndex(0);
+      } catch (e) {
+        // 忽略
+      }
+    }, 60);
+    // 自己刚发布的评论只临时置顶 45 秒作为反馈，之后恢复正常排序
+    this.pinnedCmTimer = setTimeout((): void => {
+      this.pinnedCmTimer = -1;
+      this.pinnedCm = null;
+      if (this.showCommentPanel) {
+        this.loadComments();
+      }
+    }, 45000);
+  }
+
+  private onSettingsSheetWatch(): void {
+    if (this.settingsSheetTimer >= 0) { clearTimeout(this.settingsSheetTimer); this.settingsSheetTimer = -1; }
+    if (this.detailFullScreen) {
+      this.settingsSheetProg = this.showPlayerSettings ? 1 : 0;
+      return;
+    }
+    if (this.showPlayerSettings) {
+      this.settingsSheetProg = 0;
+      this.settingsSheetTimer = setTimeout((): void => {
+        this.settingsSheetTimer = -1;
+        animateTo({ duration: 280, curve: Curve.Friction }, (): void => { this.settingsSheetProg = 1; });
+      }, 20);
+    } else {
+      animateTo({ duration: 220, curve: Curve.Friction }, (): void => { this.settingsSheetProg = 0; });
+      this.settingsSheetTimer = setTimeout((): void => { this.settingsSheetTimer = -1; }, 230);
+    }
+  }
+
+  private onFavSheetWatch(): void {
+    if (this.favSheetTimer >= 0) { clearTimeout(this.favSheetTimer); this.favSheetTimer = -1; }
+    if (this.showFavPanel) {
+      this.favSheetProg = 0;
+      this.favSheetTimer = setTimeout((): void => {
+        this.favSheetTimer = -1;
+        animateTo({ duration: 280, curve: Curve.Friction }, (): void => { this.favSheetProg = 1; });
+      }, 20);
+    } else {
+      animateTo({ duration: 220, curve: Curve.Friction }, (): void => { this.favSheetProg = 0; });
+      this.favSheetTimer = setTimeout((): void => { this.favSheetTimer = -1; }, 230);
     }
   }
 
@@ -1415,6 +1533,13 @@ export struct DetailView {
         this.downloadSheet()
         this.playerSettingsSheet()
         this.dmSettingsPanel()
+        this.favSheet()
+        if (this.showCreatePl) {
+          CreatePlaylistDialog({
+            onClose: (): void => { this.showCreatePl = false; },
+            onCreated: (p: PlaylistSummary): void => { this.onFavPlaylistCreated(p); }
+          })
+        }
       }
       if (this.detailFullScreen && this.showFsSpeedMenu && !this.cardOpening) {
         // 空白处点击关闭倍速菜单
@@ -1475,12 +1600,14 @@ export struct DetailView {
     this.showFeedbackPanel = false;
     this.showDownloadPanel = false;
     this.showPlayerSettings = false;
+    this.showFavPanel = false;
+    this.showCreatePl = false;
     this.showLines = false;
     this.cmStickerOpen = false;
   }
 
-  private toggleFav(): void {
-    const item: SimpleItem = {
+  private favItem(): SimpleItem {
+    return {
       id: this.routeId.length > 0 ? this.routeId : this.detail.id,
       title: this.detail.title,
       posterUrl: this.detail.posterUrl,
@@ -1488,7 +1615,10 @@ export struct DetailView {
       badge: '',
       kindLabel: this.detail.kindLabel
     };
-    FavoriteStore.toggle(item)
+  }
+
+  private toggleFav(): void {
+    FavoriteStore.toggle(this.favItem())
       .then((saved: boolean): void => {
         this.fav = saved;
         this.toast(saved ? '已加入收藏' : '已取消收藏');
@@ -1496,6 +1626,133 @@ export struct DetailView {
       .catch((): void => {
         this.toast('收藏操作失败，请稍后重试');
       });
+  }
+
+  // 播放页「收藏」入口：打开与简介/选集同款二级面板（我的收藏 + 我创建的片单 + 底部新建片单）
+  private openFavPanel(): void {
+    this.showFavPanel = true;
+    this.favLoginTick = AppStorage.get<number>('accLoginTick') ?? 0;
+    this.reloadFavPlaylists();
+  }
+
+  private reloadFavPlaylists(): void {
+    const authed: boolean = this.accAuthed;
+    if (!authed) {
+      this.favMyPlaylists = [];
+      this.favMembers = {};
+      this.favPlLoading = false;
+      this.favPlErr = '';
+      return;
+    }
+    this.favPlLoading = true;
+    this.favPlErr = '';
+    const vid: string = this.curVariantToken();
+    AccountApi.getMyPlaylists(false)
+      .then((list: PlaylistSummary[]): void => {
+        this.favMyPlaylists = list;
+        const ids: string[] = [];
+        for (let i = 0; i < list.length; i++) {
+          ids.push(list[i].id);
+        }
+        AccountApi.checkPlaylistMemberships(ids, vid)
+          .then((m: Record<string, boolean>): void => {
+            this.favMembers = m;
+            this.favPlLoading = false;
+          })
+          .catch((): void => {
+            this.favPlLoading = false;
+          });
+      })
+      .catch((e: Object): void => {
+        this.favPlLoading = false;
+        const msg: string = e instanceof Error ? e.message : '';
+        this.favPlErr = msg.indexOf('401') >= 0 ? '登录状态已失效，请重新登录' : (msg.length > 0 ? msg : '片单加载失败，请稍后重试');
+      });
+  }
+
+  private favToggleCollection(): void {
+    FavoriteStore.toggle(this.favItem())
+      .then((saved: boolean): void => {
+        this.fav = saved;
+        this.toast(saved ? '已加入我的收藏' : '已取消收藏');
+      })
+      .catch((): void => {
+        this.toast('收藏操作失败，请稍后重试');
+      });
+  }
+
+  private addItemToPlaylist(p: PlaylistSummary): void {
+    if (p.id.length === 0 || this.favAddingId.length > 0) {
+      return;
+    }
+    if (this.favMembers[p.id] === true) {
+      this.toast('已在片单「' + p.title + '」中');
+      return;
+    }
+    const authed: boolean = this.accAuthed;
+    if (!authed) {
+      this.toast('请先登录后再加入自定义片单');
+      return;
+    }
+    const vid: string = this.curVariantToken();
+    if (vid.length === 0) {
+      this.toast('当前影片暂不支持加入片单');
+      return;
+    }
+    this.favAddingId = p.id;
+    AccountApi.addPlaylistItem(p.id, vid)
+      .then((): void => {
+        this.favAddingId = '';
+        const next: Record<string, boolean> = {};
+        const keys: string[] = Object.keys(this.favMembers);
+        for (let i = 0; i < keys.length; i++) {
+          next[keys[i]] = this.favMembers[keys[i]];
+        }
+        next[p.id] = true;
+        this.favMembers = next;
+        this.toast('已加入片单「' + p.title + '」');
+      })
+      .catch((e: Object): void => {
+        this.favAddingId = '';
+        const msg: string = e instanceof Error ? e.message : '';
+        if (msg.indexOf('401') >= 0 || msg.indexOf('403') >= 0) {
+          this.toast('请先登录官方账号后再加入片单');
+        } else {
+          this.toast(msg.length > 0 ? ('加入失败：' + msg) : '加入片单失败，请稍后重试');
+        }
+      });
+  }
+
+  private onFavPlaylistCreated(p: PlaylistSummary): void {
+    this.showCreatePl = false;
+    const vid: string = this.curVariantToken();
+    this.reloadFavPlaylists();
+    if (p.id.length === 0) {
+      return;
+    }
+    AccountApi.addPlaylistItem(p.id, vid)
+      .then((): void => {
+        const next: Record<string, boolean> = {};
+        const keys: string[] = Object.keys(this.favMembers);
+        for (let i = 0; i < keys.length; i++) {
+          next[keys[i]] = this.favMembers[keys[i]];
+        }
+        next[p.id] = true;
+        this.favMembers = next;
+        this.toast('已创建片单「' + p.title + '」并加入本片');
+      })
+      .catch((): void => {
+        this.toast('片单已创建，但加入本片失败，可在片单页重试');
+      });
+  }
+
+  private openCreateFavPlaylist(): void {
+    const authed: boolean = this.accAuthed;
+    if (!authed) {
+      this.toast('请先登录官方账号后再创建片单');
+      return;
+    }
+    this.showCreatePl = true;
   }
 
   // 鸿蒙系统官方投屏面板（avSession.AVCastPickerHelper.select）
@@ -1525,8 +1782,14 @@ export struct DetailView {
     AccountApi.getVariantComments(vid, 30)
       .then((page: CommentPage): void => {
         this.cmLoading = false;
-        this.cmList = page.items;
-        this.cmTotal = page.total;
+        let merged: CommentItem[] = page.items;
+        if (this.pinnedCm !== null) {
+          const pin: CommentItem = this.pinnedCm;
+          merged = [pin].concat(page.items.filter((c: CommentItem): boolean =>
+            c.id !== pin.id && !(c.author === pin.author && c.body === pin.body)));
+        }
+        this.cmList = merged;
+        this.cmTotal = Math.max(page.total, merged.length);
       })
       .catch((e: Object): void => {
         this.cmLoading = false;
@@ -1647,12 +1910,23 @@ export struct DetailView {
         this.lastSticker = '';
         this.cmStickerOpen = false;
         this.toast('评论发布成功');
+        // 自己刚发的评论临时置顶，给出即时可见反馈
+        this.pinMyNewComment(txt);
         this.loadComments();
       })
       .catch((e: Object): void => {
         this.cmSending = false;
         const raw: string = e instanceof Error ? e.message : '';
-        if (raw.indexOf('401') >= 0 || raw.indexOf('403') >= 0 || raw.indexOf('登录') >= 0 || raw.indexOf('unauthor') >= 0) {
+        const code: number = e instanceof ApiException ? (e as ApiException).code : 0;
+        const wait: number = e instanceof ApiException ? (e as ApiException).retryAfter : 0;
+        if (code === 429 || raw.indexOf('429') >= 0 || raw.indexOf('频繁') >= 0 || raw.indexOf('rate_limit') >= 0 ||
+          raw.indexOf('rate') >= 0 || raw.indexOf('Rate') >= 0) {
+          if (wait > 0) {
+            this.toast(wait >= 60 ? ('评论发送太频繁，请 ' + Math.ceil(wait / 60).toString() + ' 分钟后再试') : ('评论发送太频繁，请 ' + wait.toString() + ' 秒后再试'));
+          } else {
+            this.toast(raw.length > 0 ? ('评论发送受限：' + raw) : '评论发送太频繁，请稍后再试');
+          }
+        } else if (code === 401 || code === 403 || raw.indexOf('401') >= 0 || raw.indexOf('403') >= 0 || raw.indexOf('登录') >= 0 || raw.indexOf('unauthor') >= 0) {
           this.toast('需登录官方账号后才能发表评论');
         } else {
           this.toast(raw.length > 0 ? ('发布失败：' + raw) : '发布失败，请先登录官方账号');
@@ -1874,6 +2148,11 @@ export struct DetailView {
     const title: string = this.detail.title;
     const cover: string = this.coverUrl();
     const wantLabel: string = this.dlLineLabel;
+    try {
+      await DownloadStore.ensurePermission(getContext(this) as common.UIAbilityContext);
+    } catch (e) {
+      // 未授权时 DownloadStore 自动退回沙箱目录
+    }
     this.dlBusy = true;
     let added: number = 0;
     let skipped: number = 0;
@@ -1965,7 +2244,7 @@ export struct DetailView {
     return DownloadStore.find(this.currentVideoId(), this.curEpLabel());
   }
 
-  private startDownload(): void {
+  private async startDownload(): Promise<void> {
     if (this.playUrl.length === 0) {
       this.toast('当前线路还在解析，请稍候再试');
       return;
@@ -1973,6 +2252,11 @@ export struct DetailView {
     if (this.playIsLocal || this.playUrl.indexOf('file://') === 0) {
       this.toast('当前已在播放离线缓存');
       return;
+    }
+    try {
+      await DownloadStore.ensurePermission(getContext(this) as common.UIAbilityContext);
+    } catch (e) {
+      // 未授权时 DownloadStore 自动退回沙箱目录
     }
     const t: DownloadTask | null = DownloadStore.start({
       videoId: this.currentVideoId(),
@@ -2597,6 +2881,7 @@ export struct DetailView {
         srcUrl: this.playUrl,
         playing: this.playing,
         fillCrop: this.ratioMode === 'fill',
+        stretch: this.ratioMode === 'stretch',
         volume: this.volume,
         speedMult: this.speedMult,
         seekCmd: this.seekCmd,
@@ -2635,7 +2920,6 @@ export struct DetailView {
       .contrast(this.aiEnhanceOn ? (this.aiEnhanceLevel === 2 ? 1.16 : 1.08) : 1)
       .saturate(this.aiEnhanceOn ? (this.aiEnhanceLevel === 2 ? 1.22 : 1.12) : 1)
       .brightness(this.aiEnhanceOn ? 1.03 : 1)
-      .scale({ x: this.ratioMode === 'stretch' && !this.detailFullScreen ? 1.1 : 1, y: this.ratioMode === 'stretch' && !this.detailFullScreen ? 1.05 : 1 })
 
       // 封面海报：起播后淡出隐藏
       if (!this.videoStarted) {
@@ -3536,7 +3820,7 @@ Row({ space: 14 }) {
           iconRes: $r('app.media.ic_fav'),
           btnSize: 46,
           glyphSize: 23,
-          onTap: (): void => { this.toggleFav(); }
+          onTap: (): void => { this.openFavPanel(); }
         })
       }
       .layoutWeight(1).justifyContent(FlexAlign.Center)
@@ -4272,7 +4556,7 @@ Row({ space: 14 }) {
             }
             .layoutWeight(1).width('100%').justifyContent(FlexAlign.Center)
           } else {
-            List({ space: 10 }) {
+            List({ space: 10, scroller: this.cmScroller }) {
               ForEach(this.cmList, (c: CommentItem) => {
                 ListItem() {
                   this.cmCard({ item: c })
@@ -4394,7 +4678,7 @@ Row({ space: 14 }) {
             .padding({ left: 2, right: 2 })
           }
           .width('100%')
-          .padding({ left: 14, right: 14, top: 8, bottom: this.bottomPad + 10 })
+          .padding({ left: 14, right: 14, top: 8, bottom: this.bottomPad + 10 + (this.kbHeight > 8 && !this.detailFullScreen ? this.kbHeight : 0) })
           .backgroundColor('#172128')
         }
         .width(this.detailFullScreen ? 340 : '100%')
@@ -4418,6 +4702,187 @@ Row({ space: 14 }) {
       .hitTestBehavior(this.showCommentPanel ? HitTestMode.Default : HitTestMode.None)
       .onClick((): void => {
         this.showCommentPanel = false;
+      })
+    }
+  }
+
+  // 3.5 收藏面板（与简介/选集同款底部大圆角二级面板：我的收藏 + 我创建的片单 + 底部新建片单）
+  @Builder
+  favSheet() {
+    if (this.showFavPanel || this.favSheetProg > 0.01) {
+      Column() {
+        if (!this.detailFullScreen) {
+          Column().width('100%').layoutWeight(1)
+        }
+        Column() {
+          this.sheetHeader({title: '收藏到片单', sub: this.detail.title + ' · 我的收藏与自定义片单', onClose: (): void => {
+            this.showFavPanel = false;
+          }})
+          Scroll() {
+            Column({ space: 10 }) {
+              // 我的收藏
+              Row({ space: 12 }) {
+                Stack({ alignContent: Alignment.Center }) {
+                  Image(this.fav ? $r('app.media.ic_fav') : $r('app.media.ic_heart_line'))
+                    .width(22).height(22)
+                    .fillColor(this.fav ? Theme.ACCENT : '#C8D6DA')
+                }
+                .width(46).height(46).borderRadius(12)
+                .backgroundColor(this.fav ? '#1C3C43' : '#202B33')
+                Column({ space: 3 }) {
+                  Text('我的收藏').fontSize(15).fontWeight(FontWeight.Medium).fontColor(Theme.TEXT)
+                  Text(this.fav ? '已在我的收藏中，再次点击可取消' : '点击加入我的收藏，登录后多端同步').fontSize(11.5).fontColor(Theme.TEXT_3)
+                }
+                .alignItems(HorizontalAlign.Start)
+                .layoutWeight(1)
+                Text(this.fav ? '已收藏' : '收藏')
+                  .fontSize(12.5)
+                  .fontWeight(FontWeight.Medium)
+                  .fontColor(this.fav ? Theme.ACCENT_TEXT : '#C8D6DA')
+                  .backgroundColor(this.fav ? Theme.ACCENT : '#26333D')
+                  .borderRadius(15)
+                  .padding({ left: 14, right: 14, top: 6, bottom: 6 })
+              }
+              .width('100%')
+              .padding({ left: 12, right: 12, top: 10, bottom: 10 })
+              .backgroundColor('#1B242C')
+              .borderRadius(14)
+              .border({ width: 1, color: this.fav ? '#4467E8F9' : '#25323C' })
+              .onClick((): void => { this.favToggleCollection(); })
+
+              Row() {
+                Text('我的片单').fontSize(13).fontWeight(FontWeight.Medium).fontColor(Theme.TEXT_2)
+                Blank()
+                if (this.favMyPlaylists.length > 0) {
+                  Text(String(this.favMyPlaylists.length) + ' 个片单').fontSize(11.5).fontColor(Theme.TEXT_3)
+                }
+              }
+              .width('100%')
+              .margin({ top: 4 })
+
+              if (!this.accAuthed) {
+                Column({ space: 10 }) {
+                  Text('登录后可把影片加入自己创建的片单').fontSize(13).fontColor(Theme.TEXT_2)
+                  Text('去登录')
+                    .fontSize(13).fontWeight(FontWeight.Medium).fontColor(Theme.ACCENT_TEXT)
+                    .backgroundColor(Theme.ACCENT).borderRadius(18)
+                    .padding({ left: 22, right: 22, top: 8, bottom: 8 })
+                    .onClick((): void => { this.goLoginFromDetail(); })
+                }
+                .width('100%').padding({ top: 22, bottom: 18 })
+                .justifyContent(FlexAlign.Center).alignItems(HorizontalAlign.Center)
+              } else if (this.favPlLoading) {
+                Row({ space: 8 }) {
+                  LoadingProgress().width(20).height(20).color(Theme.ACCENT)
+                  Text('正在加载我的片单…').fontSize(12.5).fontColor(Theme.TEXT_3)
+                }
+                .width('100%').padding({ top: 20, bottom: 16 }).justifyContent(FlexAlign.Center)
+              } else if (this.favPlErr.length > 0) {
+                Column({ space: 8 }) {
+                  Text(this.favPlErr).fontSize(12.5).fontColor(Theme.TEXT_2)
+                  Text('重新加载')
+                    .fontSize(12.5).fontColor(Theme.ACCENT_TEXT).backgroundColor(Theme.ACCENT)
+                    .padding({ left: 18, right: 18, top: 6, bottom: 6 }).borderRadius(14)
+                    .onClick((): void => { this.reloadFavPlaylists(); })
+                }
+                .width('100%').padding({ top: 18, bottom: 14 }).justifyContent(FlexAlign.Center).alignItems(HorizontalAlign.Center)
+              } else if (this.favMyPlaylists.length === 0) {
+                Text('还没有片单，点击下方「新建片单」创建一个吧')
+                  .fontSize(12.5).fontColor(Theme.TEXT_3)
+                  .width('100%').textAlign(TextAlign.Center)
+                  .padding({ top: 20, bottom: 18 })
+              } else {
+                ForEach(this.favMyPlaylists, (p: PlaylistSummary) => {
+                  Row({ space: 12 }) {
+                    if (p.posterUrl.length > 0) {
+                      Image(p.posterUrl)
+                        .width(46).height(60).borderRadius(8).objectFit(ImageFit.Cover)
+                        .backgroundColor(Theme.CARD)
+                    } else {
+                      Stack({ alignContent: Alignment.Center }) {
+                        Text(p.title.length > 0 ? p.title.substring(0, 1) : '片')
+                          .fontSize(18).fontWeight(FontWeight.Bold).fontColor(Theme.ACCENT)
+                      }
+                      .width(46).height(60).borderRadius(8).backgroundColor('#1C3C43')
+                    }
+                    Column({ space: 4 }) {
+                      Text(p.title).fontSize(14.5).fontWeight(FontWeight.Medium).fontColor(Theme.TEXT)
+                        .maxLines(1).textOverflow({ overflow: TextOverflow.Ellipsis })
+                      Text(String(p.count) + ' 部影片' + (p.visibility === 'public' ? ' · 公开' : (p.visibility === 'private' ? ' · 密码访问' : ' · 仅自己')))
+                        .fontSize(11.5).fontColor(Theme.TEXT_3)
+                    }
+                    .alignItems(HorizontalAlign.Start)
+                    .layoutWeight(1)
+                    if (this.favAddingId === p.id) {
+                      LoadingProgress().width(20).height(20).color(Theme.ACCENT)
+                    } else if (this.favMembers[p.id] === true) {
+                      Text('已加入')
+                        .fontSize(12).fontColor('#9BE7EF')
+                        .backgroundColor('#1C3C43')
+                        .borderRadius(13)
+                        .padding({ left: 12, right: 12, top: 5, bottom: 5 })
+                    } else {
+                      Text('加入')
+                        .fontSize(12.5).fontWeight(FontWeight.Medium).fontColor(Theme.ACCENT_TEXT)
+                        .backgroundColor(Theme.ACCENT)
+                        .borderRadius(13)
+                        .padding({ left: 14, right: 14, top: 5, bottom: 5 })
+                    }
+                  }
+                  .width('100%')
+                  .padding({ left: 12, right: 12, top: 8, bottom: 8 })
+                  .backgroundColor('#1B242C')
+                  .borderRadius(14)
+                  .border({ width: 1, color: this.favMembers[p.id] === true ? '#4467E8F9' : '#25323C' })
+                  .onClick((): void => { this.addItemToPlaylist(p); })
+                }, (p: PlaylistSummary): string => p.id + '_' + (this.favMembers[p.id] === true ? '1' : '0') + '_' +
+                  (this.favAddingId === p.id ? 'a' : 'i') + '_' + String(p.count) + '_' + p.title)
+              }
+            }
+            .width('100%')
+            .padding({ left: 18, right: 18, bottom: 16 })
+          }
+          .align(Alignment.Top)
+          .scrollBar(BarState.Off)
+          .layoutWeight(1)
+
+          // 底部固定：新建片单
+          Column() {
+            Button('＋ 新建片单')
+              .width('100%')
+              .height(46)
+              .fontSize(15)
+              .fontWeight(FontWeight.Medium)
+              .fontColor(Theme.ACCENT_TEXT)
+              .backgroundColor(this.accAuthed ? Theme.ACCENT : '#3A555C')
+              .borderRadius(23)
+              .onClick((): void => { this.openCreateFavPlaylist(); })
+          }
+          .width('100%')
+          .padding({ left: 18, right: 18, top: 10, bottom: this.bottomPad + 14 })
+          .backgroundColor('#131B22')
+        }
+        .width(this.detailFullScreen ? 340 : '100%')
+        .height(this.detailFullScreen ? '86%' : this.belowPlayerSheetHeightVp())
+        .backgroundColor(this.detailFullScreen ? '#D9141E26' : '#131B22')
+        .borderRadius(this.detailFullScreen ? 18 : { topLeft: 26, topRight: 26 })
+        .border({ width: 0.8, color: '#2A3A45' })
+        .clip(true)
+        .onClick((): void => {})
+        .translate(this.detailFullScreen ? { x: (1 - this.favSheetProg) * 380, y: 0 } : { x: 0, y: (1 - this.favSheetProg) * (this.belowPlayerSheetHeightVp() + 60) })
+        .opacity(this.favSheetProg)
+      }
+      .width('100%')
+      .height('100%')
+      .justifyContent(this.detailFullScreen ? FlexAlign.Center : FlexAlign.End)
+      .alignItems(this.detailFullScreen ? HorizontalAlign.End : HorizontalAlign.Center)
+      .padding(this.detailFullScreen ? { right: 24, top: 8, bottom: 8 } : {})
+      .backgroundColor(Color.Transparent)
+      .clip(true)
+      .zIndex(86)
+      .hitTestBehavior(this.showFavPanel ? HitTestMode.Default : HitTestMode.None)
+      .onClick((): void => {
+        this.showFavPanel = false;
       })
     }
   }
@@ -5182,9 +5647,10 @@ Row({ space: 14 }) {
   }
 
   // 7. 四点面板：安卓原生「播放设置 / 弹幕设置 / AI 画质增强」三大功能组
+  //    非全屏时与简介/选集一致：底部深色大圆角二级面板 + 上滑渐显动画；全屏保持右侧悬浮卡片
   @Builder
   playerSettingsSheet() {
-    if (this.showPlayerSettings) {
+    if (this.showPlayerSettings || this.settingsSheetProg > 0.01) {
       Column() {
         Column() {
           this.sheetHeader({title: '播放与画面设置', sub: this.detail.title + ' · 当前 ' + this.speedMult.toString() + 'x', onClose: (): void => {
@@ -5333,21 +5799,24 @@ Row({ space: 14 }) {
           .layoutWeight(1)
         }
         .width(this.detailFullScreen ? 330 : '100%')
-        .height(this.detailFullScreen ? '90%' : '72%')
+        .height(this.detailFullScreen ? '90%' : this.belowPlayerSheetHeightVp())
         .backgroundColor(this.detailFullScreen ? '#D9141E26' : '#131B22')
-        .borderRadius(this.detailFullScreen ? 18 : { topLeft: 24, topRight: 24 })
+        .borderRadius(this.detailFullScreen ? 18 : { topLeft: 26, topRight: 26 })
         .border({ width: 0.8, color: '#2A3A45' })
         .clip(true)
         .onClick((): void => {})
+        .translate(this.detailFullScreen ? { x: 0, y: 0 } : { x: 0, y: (1 - this.settingsSheetProg) * (this.belowPlayerSheetHeightVp() + 60) })
+        .opacity(this.detailFullScreen ? 1 : this.settingsSheetProg)
       }
       .width('100%')
       .height('100%')
-      .justifyContent(FlexAlign.Center)
+      .justifyContent(this.detailFullScreen ? FlexAlign.Center : FlexAlign.End)
       .alignItems(this.detailFullScreen ? HorizontalAlign.End : HorizontalAlign.Center)
       .padding(this.detailFullScreen ? { right: 24, top: 8, bottom: 8 } : {})
-      .backgroundColor(this.detailFullScreen ? '#26000000' : '#8A000000')
+      .backgroundColor(this.detailFullScreen ? '#26000000' : Color.Transparent)
+      .clip(true)
       .zIndex(88)
-      .transition(TransitionEffect.translate({ y: 240 }))
+      .hitTestBehavior(this.showPlayerSettings ? HitTestMode.Default : HitTestMode.None)
       .onClick((): void => {
         this.showPlayerSettings = false;
       })

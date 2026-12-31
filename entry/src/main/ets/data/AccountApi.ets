@@ -317,14 +317,33 @@ export class AccountApi {
       AccountApi.absorbCookies(resp.header as Object | string | undefined);
       const code: number = resp.responseCode as number;
       const text: string = typeof resp.result === 'string' ? resp.result as string : '';
-      if (code === 200 || code === 201 || code === 204) {
+      if (code === 200 || code === 201 || code === 202 || code === 204) {
         const n = text.trim().length > 0 ? JsonNode.parse(text) : null;
         return n ?? new JsonNode(new Object());
       }
       const errNode = JsonNode.parse(text);
-      const msg: string = errNode !== null ? errNode.str('message', errNode.str('error', '')) : '';
+      let msg: string = errNode !== null ? errNode.str('message', errNode.str('error.message', '')) : '';
+      if (msg.length === 0 && errNode !== null) {
+        const eo: string = errNode.str('error', '');
+        msg = eo.indexOf('{') >= 0 ? '' : eo;
+      }
+      let retryAfter: number = 0;
+      if (errNode !== null) {
+        retryAfter = Math.max(0, Math.round(errNode.num('retry_after_seconds', errNode.num('error.retry_after_seconds', 0))));
+      }
+      if (code === 429 && retryAfter === 0) {
+        try {
+          const hs: string = JSON.stringify(resp.header);
+          const m = hs.match(/"?retry-after"?\s*:\s*"?(\d+)/i);
+          if (m !== null && m.length > 1) {
+            retryAfter = Math.max(0, parseInt(m[1]));
+          }
+        } catch (e2) {
+          // 忽略
+        }
+      }
       DiagLog.add('http_' + code, `${method} ${pathAndQuery} -> ${code} ${msg}`);
-      throw new ApiException(code, msg.length > 0 ? msg : ('接口返回 ' + code));
+      throw new ApiException(code, msg.length > 0 ? msg : ('接口返回 ' + code), retryAfter);
     } catch (e) {
       if (e instanceof ApiException) {
         throw e;
@@ -381,7 +400,8 @@ export class AccountApi {
       DiagLog.add('account', '已恢复现有会话登录态');
     } catch (e) {
       const code: number = e instanceof ApiException ? (e as ApiException).code : -1;
-      if (code === 401 || code === -1) {
+      if (code === 401) {
+        // 仅服务端明确判定会话失效（401）时才清除 Cookie 并重建游客会话
         AccountApi.cookies.delete('ai_movie_session');
         AccountApi.saveCookies();
         const ok: boolean = await AccountApi.ensureGuestSession();
@@ -392,6 +412,9 @@ export class AccountApi {
             DiagLog.add('account', '游客资料拉取失败');
           }
         }
+      } else if (code === -1) {
+        // 网络异常绝不能清掉本地会话：保留 Cookie，等网络恢复后仍保持登录
+        DiagLog.add('account', '网络异常，保留本地登录会话');
       }
     }
     AppStorage.setOrCreate<boolean>('accReady', true);
@@ -645,15 +668,94 @@ export class AccountApi {
     return out.filter((it: SimpleItem): boolean => it.id.length > 0);
   }
 
-  // 收藏云端尽力同步接口（官方新版走 library/sync outbox；同时兼容 /favorites REST 路径）
-  static async pushFavoriteCloudAdd(variantId: string): Promise<void> {
+  // 收藏云端同步：官方新版走 POST /v1/users/me/library/sync 的 outbox 操作（旧 /favorites REST 已 404）
+  private static async syncLibraryOp(type: string, variantId: string, fav: SimpleItem | null): Promise<void> {
+    const opId: string = 'fav_' + util.generateRandomUUID(false);
+    const op: Record<string, Object> = {};
+    op['op_id'] = opId;
+    op['type'] = type;
+    op['variant_id'] = variantId;
+    if (type === 'favorite_upsert') {
+      const payload: Record<string, Object> = {};
+      payload['variant_id'] = variantId;
+      if (fav !== null) {
+        payload['title'] = fav.title;
+        payload['poster_url'] = fav.posterUrl;
+        const kind: string = AccountApi.kindFromLabel(fav.kindLabel ?? '');
+        if (kind.length > 0) {
+          payload['content_kind'] = kind;
+        }
+        const card: Record<string, Object> = {};
+        card['id'] = variantId;
+        card['variant_id'] = variantId;
+        card['title'] = fav.title;
+        card['poster_url'] = fav.posterUrl;
+        if (kind.length > 0) {
+          card['content_kind'] = kind;
+        }
+        payload['card'] = card;
+      }
+      op['payload'] = payload;
+    }
+    const ops: Record<string, Object>[] = [op];
     const body: Record<string, Object> = {};
-    body['variant_id'] = variantId;
-    await AccountApi.req('POST', '/v1/users/me/favorites', body);
+    body['ops'] = ops;
+    await AccountApi.req('POST', '/v1/users/me/library/sync', body);
+  }
+
+  private static kindFromLabel(label: string): string {
+    if (label.indexOf('电影') >= 0) {
+      return 'movie';
+    }
+    if (label.indexOf('剧') >= 0) {
+      return 'series';
+    }
+    if (label.indexOf('动漫') >= 0 || label.indexOf('动画') >= 0) {
+      return 'anime';
+    }
+    if (label.indexOf('综艺') >= 0 || label.indexOf('真人秀') >= 0) {
+      return 'variety';
+    }
+    if (label.indexOf('短剧') >= 0) {
+      return 'short_drama';
+    }
+    if (label.indexOf('纪录片') >= 0) {
+      return 'documentary';
+    }
+    return '';
+  }
+
+  static async pushFavoriteCloudAdd(variantId: string, fav: SimpleItem | null = null): Promise<void> {
+    await AccountApi.syncLibraryOp('favorite_upsert', variantId, fav);
   }
 
   static async pushFavoriteCloudRemove(variantId: string): Promise<void> {
-    await AccountApi.req('DELETE', '/v1/users/me/favorites/' + encodeURIComponent(variantId), undefined, true);
+    await AccountApi.syncLibraryOp('favorite_delete', variantId, null);
+  }
+
+  // 更新片单可见性（官方 PATCH 校验要求 title 必填，同时带上 kind/description 避免清空片单信息）
+  static async updatePlaylistVisibility(playlistId: string, title: string, visibility: string,
+                                         passwordMode: string = 'auto', password: string = '',
+                                         description: string = ''): Promise<string> {
+    const body: Record<string, Object> = {};
+    body['title'] = title.trim();
+    body['kind'] = 'movies';
+    body['description'] = description.trim();
+    body['visibility'] = visibility;
+    if (visibility === 'private') {
+      body['password_mode'] = passwordMode === 'custom' ? 'custom' : 'auto';
+      if (passwordMode === 'custom' && password.trim().length > 0) {
+        body['password'] = password.trim();
+      }
+    }
+    const r = await AccountApi.req('PATCH', '/v1/users/me/playlists/' + encodeURIComponent(playlistId), body);
+    const node: JsonNode | null = r.path('playlist') !== null ? r.path('playlist') : r;
+    return node !== null ? node.str('private_password', '') : '';
+  }
+
+  // 删除我创建的片单：DELETE /v1/users/me/playlists/{id}
+  static async deletePlaylist(playlistId: string): Promise<void> {
+    await AccountApi.req('DELETE', '/v1/users/me/playlists/' + encodeURIComponent(playlistId));
   }
 
   // ===== 收藏（片单对应官方收藏）与自定义片单、评论接口 =====
@@ -834,7 +936,9 @@ export class AccountApi {
     body['variant_id'] = variantId;
     body['body'] = text.trim();
     body['external_comment_id'] = 'hm_' + Date.now().toString() + '_' + Math.floor(Math.random() * 100000).toString();
-    body['surface'] = 'player_page';
+    const playbackCtx: Record<string, Object> = {};
+    playbackCtx['surface'] = 'player_page';
+    body['playback_context'] = playbackCtx;
     if (parentId.length > 0) {
       body['parent_comment_id'] = parentId;
     }

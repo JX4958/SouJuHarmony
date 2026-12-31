@@ -95,6 +95,17 @@ export class FavoriteStore {
     return out;
   }
 
+  static findByVariantId(id: string): SimpleItem | null {
+    FavoriteStore.ensure();
+    for (let i = 0; i < FavoriteStore.items.length; i++) {
+      const s: StoredFav = FavoriteStore.items[i];
+      if (s.id === id) {
+        return { id: s.id, title: s.title, posterUrl: s.posterUrl, sub: s.sub, badge: s.badge, kindLabel: s.kindLabel };
+      }
+    }
+    return null;
+  }
+
   static isFav(id: string): boolean {
     FavoriteStore.ensure();
     for (let i = 0; i < FavoriteStore.items.length; i++) {
@@ -137,7 +148,7 @@ export class FavoriteStore {
   private static async pushOneCloud(id: string, saved: boolean): Promise<void> {
     try {
       if (saved) {
-        await AccountApi.pushFavoriteCloudAdd(id);
+        await AccountApi.pushFavoriteCloudAdd(id, FavoriteStore.findByVariantId(id));
       } else {
         await AccountApi.pushFavoriteCloudRemove(id);
       }

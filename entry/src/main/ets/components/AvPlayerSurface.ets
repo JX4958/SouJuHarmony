@@ -38,7 +38,8 @@ export struct AvPlayerSurface {
   @Prop @Watch('onMutedChange') muted: boolean = false;
   @Prop @Watch('onVolumeChange') volume: number = 1;
   @Prop loop: boolean = false;
-  @Prop fillCrop: boolean = false;
+  @Prop @Watch('onFillModeChange') fillCrop: boolean = false;
+  @Prop @Watch('onFillModeChange') stretch: boolean = false;
   @Prop @Watch('onSpeedMultChange') speedMult: number = 1;
   @Prop @Watch('onSeekCmdChange') seekCmd: string = '';
 
@@ -62,6 +63,16 @@ export struct AvPlayerSurface {
   private boxH: number = 0;
   @State private xcW: number = 0;
   @State private xcH: number = 0;
+  @State private stretchScaleX: number = 1;
+  @State private stretchScaleY: number = 1;
+
+  private onFillModeChange(): void {
+    const p: media.AVPlayer | null = this.player;
+    if (p !== null) {
+      this.reapplyScale(p);
+    }
+    this.updateXcSize();
+  }
 
   aboutToAppear(): void {
     this.disposed = false;
@@ -221,15 +232,19 @@ export struct AvPlayerSurface {
     if (this.boxW <= 0 || this.boxH <= 0) {
       return;
     }
-    // 铺满模式直接铺满容器（由系统 FIT_CROP 居中裁剪，不拉伸）
+    // 铺满模式：XComponent 铺满容器，由系统 FIT_CROP 居中裁剪（不拉伸）
     if (this.fillCrop) {
+      if (this.stretchScaleX !== 1 || this.stretchScaleY !== 1) {
+        this.stretchScaleX = 1;
+        this.stretchScaleY = 1;
+      }
       if (Math.abs(this.xcW - this.boxW) > 0.5 || Math.abs(this.xcH - this.boxH) > 0.5) {
         this.xcW = this.boxW;
         this.xcH = this.boxH;
       }
       return;
     }
-    // 适应模式：XComponent 自身按视频真实宽高比计算尺寸，外层 Stack 居中留黑边，几何上杜绝拉伸
+    // 适应 / 拉伸模式：XComponent 按视频真实宽高比计算 FIT 尺寸
     let w: number = this.boxW;
     let h: number = this.boxH;
     if (this.videoW > 0 && this.videoH > 0) {
@@ -246,6 +261,13 @@ export struct AvPlayerSurface {
     if (Math.abs(this.xcW - w) > 0.5 || Math.abs(this.xcH - h) > 0.5) {
       this.xcW = w;
       this.xcH = h;
+    }
+    // 拉伸模式：把 FIT 画面在横/纵方向分别缩放到容器尺寸，真正铺满且不裁剪
+    const sx: number = this.stretch && w > 0 ? this.boxW / w : 1;
+    const sy: number = this.stretch && h > 0 ? this.boxH / h : 1;
+    if (Math.abs(this.stretchScaleX - sx) > 0.001 || Math.abs(this.stretchScaleY - sy) > 0.001) {
+      this.stretchScaleX = sx;
+      this.stretchScaleY = sy;
     }
   }
 
@@ -467,6 +489,7 @@ export struct AvPlayerSurface {
       })
         .width(this.xcW > 0 ? this.xcW : '100%')
         .height(this.xcH > 0 ? this.xcH : '100%')
+        .scale({ x: this.stretchScaleX, y: this.stretchScaleY })
         .onLoad((): void => {
           this.surfaceId = this.xcController.getXComponentSurfaceId();
           const p: media.AVPlayer | null = this.player;

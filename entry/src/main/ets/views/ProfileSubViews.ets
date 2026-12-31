@@ -47,10 +47,64 @@ export struct LocalSubView {
   @State statusMsg: string = '';
   @StorageProp('dlTick') @Watch('onDlTick') dlTick: number = 0;
   @State dlTasks: DownloadTask[] = [];
+  private scroller: Scroller = new Scroller();
+  private scrollRestoring: boolean = false;
+  private restoreTargetY: number = 0;
+  private restoreTries: number = 0;
+  private restoreTimer: number = -1;
 
   aboutToAppear(): void {
     this.dlTasks = DownloadStore.list().slice();
     this.reload();
+    const savedY: number = AppStorage.get<number>('localScrollY') ?? 0;
+    if (savedY > 1) {
+      this.restoreTargetY = savedY;
+      this.scrollRestoring = true;
+      this.scheduleScrollRestore();
+    }
+  }
+
+  aboutToDisappear(): void {
+    if (this.restoreTimer >= 0) {
+      clearTimeout(this.restoreTimer);
+      this.restoreTimer = -1;
+    }
+    try {
+      const y: number = this.scroller.currentOffset().yOffset;
+      if (y > 1) {
+        AppStorage.setOrCreate<number>('localScrollY', Math.max(0, y));
+      }
+    } catch (e) {
+      // 忽略
+    }
+  }
+
+  private scheduleScrollRestore(): void {
+    if (this.restoreTargetY <= 0 || this.restoreTries > 6) {
+      this.scrollRestoring = false;
+      return;
+    }
+    this.restoreTries++;
+    const delay: number = this.restoreTries === 1 ? 90 : 160;
+    this.restoreTimer = setTimeout((): void => {
+      this.restoreTimer = -1;
+      try {
+        this.scroller.scrollTo({ xOffset: 0, yOffset: this.restoreTargetY, animation: false });
+      } catch (e) {
+        // 忽略
+      }
+      let curY: number = 0;
+      try {
+        curY = this.scroller.currentOffset().yOffset;
+      } catch (e2) {
+        // 忽略
+      }
+      if (Math.abs(curY - this.restoreTargetY) <= 4 || this.restoreTries >= 6) {
+        this.scrollRestoring = false;
+      } else {
+        this.scheduleScrollRestore();
+      }
+    }, delay);
   }
 
   onDlTick(): void {
@@ -217,7 +271,7 @@ export struct LocalSubView {
 
   build() {
     Stack() {
-      Scroll() {
+      Scroll(this.scroller) {
         Column({ space: 10 }) {
           if (this.dlTasks.length > 0) {
             Column({ space: 10 }) {
@@ -385,6 +439,20 @@ export struct LocalSubView {
         .padding({ left: 16, right: 16, top: this.topPad + 64, bottom: 40 })
       }
       .width('100%').height('100%').align(Alignment.Top).scrollBar(BarState.Off)
+      .onDidScroll((_x: number, y: number): void => {
+        if (!this.scrollRestoring) {
+          AppStorage.setOrCreate<number>('localScrollY', Math.max(0, y));
+        }
+      })
+      .onAreaChange((_oldArea: Area, newArea: Area): void => {
+        if (this.scrollRestoring && this.restoreTargetY > 1 && newArea.height > 0) {
+          try {
+            this.scroller.scrollTo({ xOffset: 0, yOffset: this.restoreTargetY, animation: false });
+          } catch (e) {
+            // 忽略
+          }
+        }
+      })
 
       if (this.playSrc.length > 0) {
         Column() {
@@ -447,6 +515,22 @@ export struct PlaylistSubView {
   @State exploreShareCode: string = '';
   @State exploreSort: string = 'hot';
   @State curPlaylistVis: string = '';
+  @State curPlaylistDesc: string = '';
+  @State curPlaylistPwd: string = '';
+  @State showDelPlaylistConfirm: boolean = false;
+  @State delPlaylistBusy: boolean = false;
+  @State plShareDesc: string = '';
+  @State showVisMenu: boolean = false;
+  @State visBusy: boolean = false;
+  @State plDetailShown: boolean = false;
+  @State plDetailX: number = 0;
+  @State plListX: number = 0;
+  @State plDim: number = 0;
+  @State plAnimating: boolean = false;
+  @State detailLoading: boolean = false;
+  private plSeq: number = 0;
+  private plTimer: number = -1;
+  private plOpenTs: number = 0;
 
   aboutToAppear(): void {
     const wantTab: string = AppStorage.get<string>('playlistWantTab') ?? '';
@@ -577,12 +661,116 @@ export struct PlaylistSubView {
     this.showTip('已清空我的收藏（' + n + ' 部）');
   }
 
-  private onViewStateChange(): void {
-    if (this.subViewState === 'list' && this.curPlaylistId.length > 0) {
-      this.curPlaylistId = '';
-      this.detailItems = [];
-      this.loadTab();
+  aboutToDisappear(): void {
+    if (this.plTimer >= 0) {
+      clearTimeout(this.plTimer);
+      this.plTimer = -1;
     }
+  }
+
+  private onViewStateChange(): void {
+    if (this.subViewState === 'list' && this.plDetailShown) {
+      this.closePlaylistAnimated();
+    }
+  }
+
+  // 进出片单详情：复用「设置 → 子页」同款双页推入/返回动画，列表实例始终保留（滚动位置不丢）
+  private closePlaylistAnimated(): void {
+    if (!this.plDetailShown) {
+      return;
+    }
+    this.plSeq++;
+    const seq: number = this.plSeq;
+    if (this.plTimer >= 0) {
+      clearTimeout(this.plTimer);
+      this.plTimer = -1;
+    }
+    this.plAnimating = true;
+    this.showVisMenu = false;
+    // 用无回弹的缓出曲线，避免 Friction 弹簧把页面甩过头造成二次跳动
+    animateTo({ duration: 320, curve: Curve.EaseOut }, (): void => {
+      this.plDetailX = this.screenW;
+      this.plListX = 0;
+      this.plDim = 0;
+    });
+    this.plTimer = setTimeout((): void => {
+      if (seq !== this.plSeq) {
+        return;
+      }
+      this.plDetailShown = false;
+      this.plAnimating = false;
+      this.plDetailX = 0;
+      this.plListX = 0;
+      this.plDim = 0;
+      this.curPlaylistId = '';
+      this.curPlaylistVis = '';
+      this.curPlaylistDesc = '';
+      this.curPlaylistPwd = '';
+      this.detailTitle = '';
+      this.detailItems = [];
+      this.detailLoading = false;
+      this.showVisMenu = false;
+      this.plTimer = -1;
+    }, 350);
+  }
+
+  private setVisibility(target: string): void {
+    if (this.visBusy || this.curPlaylistId.length === 0) {
+      return;
+    }
+    const cur: string = this.curPlaylistVis.length > 0 ? this.curPlaylistVis : 'only_self';
+    if (target === cur) {
+      this.showVisMenu = false;
+      return;
+    }
+    this.visBusy = true;
+    const pid: string = this.curPlaylistId;
+    const title: string = this.detailTitle;
+    const desc: string = this.curPlaylistDesc;
+    AccountApi.updatePlaylistVisibility(pid, title, target, 'auto', '', desc)
+      .then((pwd: string): void => {
+        this.visBusy = false;
+        this.showVisMenu = false;
+        this.curPlaylistVis = target;
+        this.plShareVis = target;
+        if (target === 'private' && pwd.length > 0) {
+          this.curPlaylistPwd = pwd;
+        }
+        for (let i = 0; i < this.playlists.length; i++) {
+          if (this.playlists[i].id === pid) {
+            const old: PlaylistSummary = this.playlists[i];
+            const np: PlaylistSummary = {
+              id: old.id,
+              title: old.title,
+              description: old.description,
+              posterUrl: old.posterUrl,
+              posters: old.posters,
+              count: old.count,
+              ownerName: old.ownerName,
+              visibility: target,
+              privatePassword: target === 'private' && pwd.length > 0 ? pwd : old.privatePassword
+            };
+            const next: PlaylistSummary[] = this.playlists.slice();
+            next[i] = np;
+            this.playlists = next;
+            break;
+          }
+        }
+        if (target === 'private' && pwd.length > 0) {
+          this.showTip('已设为密码访问，访问密码：' + pwd);
+        } else if (target === 'public') {
+          this.showTip('片单已设为公开');
+        } else if (target === 'private') {
+          this.showTip('片单已设为密码访问');
+        } else {
+          this.showTip('片单已设为仅自己可见');
+        }
+      })
+      .catch((e: Error): void => {
+        this.visBusy = false;
+        const msg: string = e.message ?? '';
+        this.showTip(msg.indexOf('401') >= 0 ? '登录状态已失效，请重新登录' : ('设置可见范围失败：' + (msg.length > 0 ? msg : '请稍后重试')));
+      });
   }
 
   private loadTab(): void {
@@ -615,19 +803,57 @@ export struct PlaylistSubView {
   }
 
   private openPlaylist(p: PlaylistSummary): void {
+    if (this.plDetailShown && this.plAnimating) {
+      return;
+    }
+    if (Date.now() - this.plOpenTs < 450) {
+      return;
+    }
+    this.plOpenTs = Date.now();
     this.curPlaylistId = p.id;
     this.curPlaylistVis = p.visibility !== undefined ? p.visibility : '';
+    this.curPlaylistDesc = p.description;
+    this.curPlaylistPwd = p.privatePassword !== undefined ? p.privatePassword : '';
     this.detailTitle = p.title;
     this.detailItems = [];
-    this.loading = true;
+    this.showVisMenu = false;
+    this.detailLoading = true;
+    this.plSeq++;
+    const seq: number = this.plSeq;
+    if (this.plTimer >= 0) {
+      clearTimeout(this.plTimer);
+      this.plTimer = -1;
+    }
+    this.plDetailX = this.screenW;
+    this.plListX = 0;
+    this.plDim = 0;
+    this.plDetailShown = true;
+    this.plAnimating = true;
     AppStorage.setOrCreate<string>('subViewState', 'detail');
+    setTimeout((): void => {
+      if (seq !== this.plSeq) {
+        return;
+      }
+      animateTo({ duration: 340, curve: Curve.EaseOut }, (): void => {
+        this.plDetailX = 0;
+        this.plListX = -this.screenW * 0.26;
+        this.plDim = 0.42;
+      });
+    }, 40);
+    this.plTimer = setTimeout((): void => {
+      if (seq !== this.plSeq) {
+        return;
+      }
+      this.plAnimating = false;
+      this.plTimer = -1;
+    }, 410);
     AccountApi.getPlaylistItems(p.id)
       .then((items: SimpleItem[]): void => {
         this.detailItems = items;
-        this.loading = false;
+        this.detailLoading = false;
       })
       .catch((e: Error): void => {
-        this.loading = false;
+        this.detailLoading = false;
         this.showTip('片单加载失败：' + (e.message ?? ''));
         AppStorage.setOrCreate<string>('subViewState', 'list');
       });
@@ -1013,13 +1239,186 @@ export struct PlaylistSubView {
     this.shareTapTs = Date.now();
     this.plShareId = p.id;
     this.plShareTitle = p.title;
+    this.plShareDesc = p.description;
     this.plShareVis = p.visibility !== undefined ? p.visibility : '';
     this.showPlShareDialog = true;
   }
 
+  // 删除我创建的片单（先弹确认，防误删）
+  private confirmDeleteMyPlaylist(): void {
+    if (this.delPlaylistBusy || this.curPlaylistId.length === 0) {
+      return;
+    }
+    this.delPlaylistBusy = true;
+    const pid: string = this.curPlaylistId;
+    AccountApi.deletePlaylist(pid)
+      .then((): void => {
+        this.delPlaylistBusy = false;
+        this.showDelPlaylistConfirm = false;
+        const deletedTitle: string = this.detailTitle;
+        this.playlists = this.playlists.filter((p: PlaylistSummary): boolean => p.id !== pid);
+        if (this.tab === 'mine') {
+          AppStorage.setOrCreate<number>('accPlaylistCount', this.playlists.length);
+        }
+        this.showTip('已删除片单「' + deletedTitle + '」');
+        // 交给 onViewStateChange 播放返回动画，列表实例保留不重载
+        AppStorage.setOrCreate<string>('subViewState', 'list');
+      })
+      .catch((e: Error): void => {
+        this.delPlaylistBusy = false;
+        const msg: string = e.message ?? '';
+        this.showTip(msg.indexOf('401') >= 0 ? '请先登录后再删除片单' : ('删除失败：' + (msg.length > 0 ? msg : '请稍后重试')));
+      });
+  }
+
+  @Builder
+  private visOpt(key: string, label: string, sub: string) {
+    Row({ space: 8 }) {
+      Column({ space: 3 }) {
+        Text(label).fontSize(13.5)
+          .fontColor((key === 'only_self' && this.curPlaylistVis.length === 0) || this.curPlaylistVis === key ? '#67E8F9' : '#F4FBFF')
+          .fontWeight(FontWeight.Medium)
+        Text(sub).fontSize(10.5).fontColor('#8FB4BB').maxLines(1).textOverflow({ overflow: TextOverflow.Ellipsis })
+        if (key === 'private' && this.curPlaylistPwd.length > 0) {
+          Text('访问码：' + this.curPlaylistPwd)
+            .fontSize(11.5).fontColor('#67E8F9').fontWeight(FontWeight.Medium)
+            .copyOption(CopyOptions.LocalDevice)
+        }
+      }
+      .alignItems(HorizontalAlign.Start).layoutWeight(1)
+      if ((key === 'only_self' && this.curPlaylistVis.length === 0) || this.curPlaylistVis === key) {
+        Text('✓').fontSize(14).fontColor('#67E8F9')
+      }
+    }
+    .width('100%')
+    .padding({ left: 12, right: 12, top: 9, bottom: 9 })
+    .onClick((): void => { this.setVisibility(key); })
+  }
+
   build() {
     Stack({ alignContent: Alignment.TopStart }) {
-      if (this.subViewState === 'detail') {
+      // 列表层常驻挂载：进出片单详情做推入/返回动画时保留实例与滚动位置，不重建不闪加载
+      Scroll() {
+        Column({ space: 14 }) {
+          // 次级视图切换：默认落在官方「我的收藏」
+          Scroll() {
+            Row({ space: 8 }) {
+              this.subTabBtn('fav', '我的收藏')
+              this.subTabBtn('mine', '我的片单')
+              this.subTabBtn('saved', '收藏片单')
+              this.subTabBtn('explore', '发现片单')
+            }
+          }
+          .width('100%').height(32).scrollable(ScrollDirection.Horizontal).scrollBar(BarState.Off)
+
+          if (this.tab === 'explore') {
+            this.exploreBar()
+          }
+          if (this.tab === 'mine' && this.accAuthed && !this.loading) {
+            this.mineBar()
+          }
+
+          if (this.tab === 'fav') {
+            this.myFavContent()
+          } else if (this.loading) {
+            Column() { LoadingProgress().width(32).height(32).color(Theme.ACCENT) }.width('100%').padding(40)
+          } else if ((this.tab !== 'explore' && !this.accAuthed)) {
+            Column({ space: 14 }) {
+              Text('同步官方片单').fontSize(16).fontWeight(FontWeight.Bold).fontColor('#F4FBFF').width('100%')
+              Text('自定义片单登录官方账号后自动同步；若只需收藏影片，直接使用「我的收藏」即可（无需登录也可保存在本机）。')
+                .fontSize(13).fontColor('#9CC4CC').width('100%').lineHeight(20)
+              Button('登录官方账号')
+                .width('100%').height(44).fontSize(15).fontWeight(FontWeight.Bold).fontColor('#031114')
+                .backgroundColor('#67E8F9').borderRadius(22)
+                .onClick((): void => { this.goLoginFromSub(); })
+            }
+            .width('90%').alignItems(HorizontalAlign.Start).padding(18).backgroundColor('#0E161A').borderRadius(16)
+          } else {
+            Column({ space: 10 }) {
+              if (this.errMsg.length > 0) {
+                Column({ space: 8 }) {
+                  Text(this.tab === 'explore' && this.exploreShareCode.length > 0 && (this.errMsg.indexOf('401') >= 0 || this.errMsg.toLowerCase().indexOf('login') >= 0) ? '查看好友分享片单需要登录账号' : this.errMsg)
+                    .fontSize(12).fontColor('#FF9A9A').width('100%')
+                  if (this.tab === 'explore' && this.exploreShareCode.length > 0) {
+                    Button('登录后查看').height(34).fontSize(12).backgroundColor('#67E8F9').fontColor('#031114').borderRadius(17)
+                      .onClick((): void => { this.goLoginFromSub(); })
+                  }
+                }.width('100%').padding(12)
+              }
+              if (this.playlists.length === 0 && this.errMsg.length === 0) {
+                Text(this.tab === 'mine' ? '还没有创建片单，点上方「+ 新建片单」创建你的第一个片单' : (this.exploreShareCode.length > 0 ? '该好友暂时没有分享片单' : '暂无片单'))
+                  .fontSize(13).fontColor('#8FB4BB').textAlign(TextAlign.Center).width('100%').padding(28)
+              }
+              ForEach(this.playlists, (p: PlaylistSummary) => {
+                Row({ space: 12 }) {
+                  Stack({ alignContent: Alignment.TopStart }) {
+                    if (p.posterUrl.length > 0) {
+                      Image(p.posterUrl).width(66).height(88).borderRadius(10).objectFit(ImageFit.Cover)
+                    } else {
+                      Image($r('app.media.ic_fav')).width(26).height(26).fillColor('#67E8F9').margin(20)
+                    }
+                    Text(p.count + '部')
+                      .fontSize(10).fontColor('#FFFFFF').backgroundColor('#99000000')
+                      .borderRadius({ bottomRight: 8 }).padding({ left: 5, right: 5, top: 2, bottom: 2 })
+                  }
+                  .width(66).height(88).backgroundColor('#162327').borderRadius(10).clip(true)
+
+                  Column({ space: 6 }) {
+                    Text(p.title).fontSize(15).fontWeight(FontWeight.Bold).fontColor('#F4FBFF').maxLines(1)
+                      .textOverflow({ overflow: TextOverflow.Ellipsis })
+                    Text(p.description.length > 0 ? p.description : (p.ownerName.length > 0 ? '来自 ' + p.ownerName : '官方片单'))
+                      .fontSize(12).fontColor('#8FB4BB').maxLines(2).textOverflow({ overflow: TextOverflow.Ellipsis })
+                    Row({ space: 6 }) {
+                      Text(p.count + ' 部影片').fontSize(11).fontColor(Theme.ACCENT)
+                      if (this.tab === 'mine' && p.visibility === 'private') {
+                        Text('密码访问').fontSize(10).fontColor('#8FB4BB')
+                      } else if (this.tab === 'mine' && p.visibility === 'public') {
+                        Text('公开').fontSize(10).fontColor('#8FB4BB')
+                      }
+                    }
+                  }
+                  .alignItems(HorizontalAlign.Start).layoutWeight(1)
+
+                  GlassCircle({
+                    iconRes: $r('app.media.ic_share'),
+                    btnSize: 34,
+                    glyphSize: 18,
+                    onTap: (): void => { this.openShareFor(p); }
+                  })
+                  Image($r('app.media.ic_right')).width(16).height(16).fillColor('#6F939B')
+                }
+                .width('100%').padding(12).backgroundColor('#0E161A').borderRadius(14)
+                .onClick((): void => {
+                  if (Date.now() - this.shareTapTs < 350) {
+                    return;
+                  }
+                  this.openPlaylist(p);
+                })
+              }, (p: PlaylistSummary): string => p.id)
+            }
+            .width('100%')
+          }
+        }
+        .width('100%')
+        .alignItems(HorizontalAlign.Start)
+        .padding({ left: 16, right: 16, top: this.topPad + 56, bottom: this.bottomPad + 36 })
+      }
+      .width('100%').height('100%').align(Alignment.Top).scrollBar(BarState.Off)
+      .backgroundColor(Theme.BG)
+      .translate({ x: this.plListX })
+      .shadow(this.plAnimating ? { radius: 30, color: '#B3000000', offsetX: -12, offsetY: 0 } : { radius: 0, color: Color.Transparent })
+      .zIndex(1)
+
+      // 推入时底层列表暗化
+      Column()
+        .width('100%').height('100%')
+        .backgroundColor('#000000')
+        .opacity(this.plDim)
+        .hitTestBehavior(HitTestMode.None)
+        .zIndex(2)
+
+      // 片单详情层：右侧滑入 / 向右滑出，与设置子页一致
+      if (this.plDetailShown) {
         Stack({ alignContent: Alignment.TopStart }) {
           if (this.detailItems.length > 0 && this.detailItems[0].posterUrl.length > 0) {
             Image(this.detailItems[0].posterUrl)
@@ -1032,30 +1431,55 @@ export struct PlaylistSubView {
 
           Scroll() {
             Column({ space: 12 }) {
-              Row() {
+              Row({ space: 10 }) {
                 Column({ space: 4 }) {
                   Text(this.detailTitle).fontSize(21).fontWeight(FontWeight.Bold).fontColor('#F4FBFF').maxLines(2)
                     .textOverflow({ overflow: TextOverflow.Ellipsis })
-                  Text(this.detailItems.length + ' 部影片' + (this.curPlaylistVis === 'private' ? ' · 密码访问' : (this.curPlaylistVis === 'public' ? ' · 公开' : '')))
+                  Text(this.detailItems.length + ' 部影片' + (this.curPlaylistVis === 'private' ? ' · 密码访问' : (this.curPlaylistVis === 'public' ? ' · 公开' : (this.curPlaylistVis === 'only_self' ? ' · 仅自己可见' : ''))))
                     .fontSize(12).fontColor('#9CC4CC')
                 }
                 .alignItems(HorizontalAlign.Start).layoutWeight(1)
-                GlassCircle({
-                  iconRes: $r('app.media.ic_share'),
-                  btnSize: 38,
-                  glyphSize: 20,
-                  onTap: (): void => {
-                    this.plShareId = this.curPlaylistId;
-                    this.plShareTitle = this.detailTitle;
-                    this.plShareVis = this.curPlaylistVis;
-                    this.showPlShareDialog = true;
+
+                Row({ space: 10 }) {
+                  if (this.tab === 'mine') {
+                    GlassCircle({
+                      iconRes: $r('app.media.ic_trash'),
+                      btnSize: 38,
+                      glyphSize: 19,
+                      onTap: (): void => {
+                        this.showDelPlaylistConfirm = true;
+                      }
+                    })
                   }
-                })
+                  GlassCircle({
+                    iconRes: $r('app.media.ic_share'),
+                    btnSize: 38,
+                    glyphSize: 20,
+                    onTap: (): void => {
+                      this.plShareId = this.curPlaylistId;
+                      this.plShareTitle = this.detailTitle;
+                      this.plShareDesc = this.curPlaylistDesc;
+                      this.plShareVis = this.curPlaylistVis;
+                      this.showPlShareDialog = true;
+                    }
+                  })
+                  if (this.tab === 'mine') {
+                    GlassCircle({
+                      iconRes: $r('app.media.ic_dots4'),
+                      btnSize: 38,
+                      glyphSize: 19,
+                      onTap: (): void => {
+                        this.showVisMenu = !this.showVisMenu;
+                      }
+                    })
+                  }
+                }
+                .alignItems(VerticalAlign.Center)
               }
               .width('100%')
               .alignItems(VerticalAlign.Center)
 
-              if (this.loading) {
+              if (this.detailLoading) {
                 Column() { LoadingProgress().width(32).height(32).color(Theme.ACCENT) }.width('100%').padding(30)
               } else if (this.detailItems.length === 0) {
                 Text('这个片单里还没有影片').fontSize(13).fontColor('#9CC4CC').width('100%').textAlign(TextAlign.Center).padding(30)
@@ -1082,156 +1506,164 @@ export struct PlaylistSubView {
           .align(Alignment.Top)
           .scrollBar(BarState.Off)
           .backgroundColor(Color.Transparent)
+
+          if (this.showVisMenu) {
+            Column()
+              .width('100%').height('100%')
+              .backgroundColor(Color.Transparent)
+              .zIndex(250)
+              .onClick((): void => { this.showVisMenu = false; })
+            Column() {
+              Text('片单可见范围')
+                .fontSize(11).fontColor('#7FA3AA')
+                .width('100%').padding({ left: 12, right: 12, top: 10, bottom: 6 })
+              this.visOpt('only_self', '仅自己可见', '只有自己能看到该片单')
+              this.visOpt('public', '公开', '好友可通过分享链接查看')
+              this.visOpt('private', '密码访问', '好友需输入访问密码查看')
+              if (this.visBusy) {
+                Row({ space: 6 }) {
+                  LoadingProgress().width(14).height(14).color(Theme.ACCENT)
+                  Text('正在设置…').fontSize(11).fontColor('#8FB4BB')
+                }
+                .width('100%').padding({ left: 12, right: 12, top: 4, bottom: 8 })
+              }
+            }
+            .width(214)
+            .padding({ top: 2, bottom: 8 })
+            .backgroundColor('#18252C')
+            .borderRadius(16)
+            .border({ width: 1, color: '#2A424A' })
+            .shadow({ radius: 24, color: '#99000000', offsetX: 0, offsetY: 8 })
+            .position({ x: this.screenW - 16 - 214, y: this.topPad + 104 })
+            .zIndex(260)
+          }
         }
         .width('100%').height('100%')
-      } else {
-        Scroll() {
-          Column({ space: 14 }) {
-            // 次级视图切换：默认落在官方「我的收藏」
-            Scroll() {
-              Row({ space: 8 }) {
-                this.subTabBtn('fav', '我的收藏')
-                this.subTabBtn('mine', '我的片单')
-                this.subTabBtn('saved', '收藏片单')
-                this.subTabBtn('explore', '发现片单')
-              }
-            }
-            .width('100%').height(32).scrollable(ScrollDirection.Horizontal).scrollBar(BarState.Off)
-
-            if (this.tab === 'explore') {
-              this.exploreBar()
-            }
-            if (this.tab === 'mine' && this.accAuthed && !this.loading) {
-              this.mineBar()
-            }
-
-            if (this.tab === 'fav') {
-              this.myFavContent()
-            } else if (this.loading) {
-              Column() { LoadingProgress().width(32).height(32).color(Theme.ACCENT) }.width('100%').padding(40)
-            } else if ((this.tab !== 'explore' && !this.accAuthed)) {
-              Column({ space: 14 }) {
-                Text('同步官方片单').fontSize(16).fontWeight(FontWeight.Bold).fontColor('#F4FBFF').width('100%')
-                Text('自定义片单登录官方账号后自动同步；若只需收藏影片，直接使用「我的收藏」即可（无需登录也可保存在本机）。')
-                  .fontSize(13).fontColor('#9CC4CC').width('100%').lineHeight(20)
-                Button('登录官方账号')
-                  .width('100%').height(44).fontSize(15).fontWeight(FontWeight.Bold).fontColor('#031114')
-                  .backgroundColor('#67E8F9').borderRadius(22)
-                  .onClick((): void => { this.goLoginFromSub(); })
-              }
-              .width('90%').alignItems(HorizontalAlign.Start).padding(18).backgroundColor('#0E161A').borderRadius(16)
-            } else {
-              Column({ space: 10 }) {
-                if (this.errMsg.length > 0) {
-                  Column({ space: 8 }) {
-                    Text(this.tab === 'explore' && this.exploreShareCode.length > 0 && (this.errMsg.indexOf('401') >= 0 || this.errMsg.toLowerCase().indexOf('login') >= 0) ? '查看好友分享片单需要登录账号' : this.errMsg)
-                      .fontSize(12).fontColor('#FF9A9A').width('100%')
-                    if (this.tab === 'explore' && this.exploreShareCode.length > 0) {
-                      Button('登录后查看').height(34).fontSize(12).backgroundColor('#67E8F9').fontColor('#031114').borderRadius(17)
-                        .onClick((): void => { this.goLoginFromSub(); })
-                    }
-                  }.width('100%').padding(12)
-                }
-                if (this.playlists.length === 0 && this.errMsg.length === 0) {
-                  Text(this.tab === 'mine' ? '还没有创建片单，点上方「+ 新建片单」创建你的第一个片单' : (this.exploreShareCode.length > 0 ? '该好友暂时没有分享片单' : '暂无片单'))
-                    .fontSize(13).fontColor('#8FB4BB').textAlign(TextAlign.Center).width('100%').padding(28)
-                }
-                ForEach(this.playlists, (p: PlaylistSummary) => {
-                  Row({ space: 12 }) {
-                    Stack({ alignContent: Alignment.TopStart }) {
-                      if (p.posterUrl.length > 0) {
-                        Image(p.posterUrl).width(66).height(88).borderRadius(10).objectFit(ImageFit.Cover)
-                      } else {
-                        Image($r('app.media.ic_fav')).width(26).height(26).fillColor('#67E8F9').margin(20)
-                      }
-                      Text(p.count + '部')
-                        .fontSize(10).fontColor('#FFFFFF').backgroundColor('#99000000')
-                        .borderRadius({ bottomRight: 8 }).padding({ left: 5, right: 5, top: 2, bottom: 2 })
-                    }
-                    .width(66).height(88).backgroundColor('#162327').borderRadius(10).clip(true)
-
-                    Column({ space: 6 }) {
-                      Text(p.title).fontSize(15).fontWeight(FontWeight.Bold).fontColor('#F4FBFF').maxLines(1)
-                        .textOverflow({ overflow: TextOverflow.Ellipsis })
-                      Text(p.description.length > 0 ? p.description : (p.ownerName.length > 0 ? '来自 ' + p.ownerName : '官方片单'))
-                        .fontSize(12).fontColor('#8FB4BB').maxLines(2).textOverflow({ overflow: TextOverflow.Ellipsis })
-                      Row({ space: 6 }) {
-                        Text(p.count + ' 部影片').fontSize(11).fontColor(Theme.ACCENT)
-                        if (this.tab === 'mine' && p.visibility === 'private') {
-                          Text('密码访问').fontSize(10).fontColor('#8FB4BB')
-                        } else if (this.tab === 'mine' && p.visibility === 'public') {
-                          Text('公开').fontSize(10).fontColor('#8FB4BB')
-                        }
-                      }
-                    }
-                    .alignItems(HorizontalAlign.Start).layoutWeight(1)
-
-                    GlassCircle({
-                      iconRes: $r('app.media.ic_share'),
-                      btnSize: 34,
-                      glyphSize: 18,
-                      onTap: (): void => { this.openShareFor(p); }
-                    })
-                    Image($r('app.media.ic_right')).width(16).height(16).fillColor('#6F939B')
-                  }
-                  .width('100%').padding(12).backgroundColor('#0E161A').borderRadius(14)
-                  .onClick((): void => {
-                    if (Date.now() - this.shareTapTs < 350) {
-                      return;
-                    }
-                    this.openPlaylist(p);
-                  })
-                }, (p: PlaylistSummary): string => p.id)
-              }
-              .width('100%')
-            }
-          }
-          .width('100%')
-          .alignItems(HorizontalAlign.Start)
-          .padding({ left: 16, right: 16, top: this.topPad + 56, bottom: this.bottomPad + 36 })
-        }
-        .width('100%').height('100%').align(Alignment.Top).scrollBar(BarState.Off)
+        .backgroundColor(Theme.BG)
+        .clip(true)
+        .translate({ x: this.plDetailX })
+        .shadow({ radius: 30, color: '#B3000000', offsetX: -12, offsetY: 0 })
+        .zIndex(3)
       }
 
-      if (this.showCreateDialog) {
-        CreatePlaylistDialog({
-          onClose: (): void => { this.showCreateDialog = false; },
-          onCreated: (p: PlaylistSummary): void => {
-            if (this.tab !== 'mine') {
-              this.tab = 'mine';
+      if (this.showDelPlaylistConfirm) {
+        Stack({ alignContent: Alignment.Center }) {
+          Column() {}
+          .width('100%').height('100%')
+          .backgroundColor('#99000000')
+          .onClick((): void => {
+            if (!this.delPlaylistBusy) {
+              this.showDelPlaylistConfirm = false;
             }
-            this.subViewState = 'list';
-            AppStorage.setOrCreate<string>('subViewState', 'list');
-            this.loadTab();
+          })
+          Column({ space: 14 }) {
+            Text('删除片单').fontSize(18).fontWeight(FontWeight.Bold).fontColor('#F4FBFF')
+            Text('确定删除片单「' + this.detailTitle + '」吗？删除后片单及其中的影片记录将无法恢复。')
+              .fontSize(13).fontColor('#9CC4CC').lineHeight(20).width('100%').textAlign(TextAlign.Center)
+            Row({ space: 10 }) {
+              Button('取消')
+                .height(42).layoutWeight(1).fontSize(14).fontColor('#D5EBEF').backgroundColor('#1B2A30').borderRadius(21)
+                .enabled(!this.delPlaylistBusy)
+                .onClick((): void => { this.showDelPlaylistConfirm = false; })
+              Button(this.delPlaylistBusy ? '删除中…' : '删除')
+                .height(42).layoutWeight(1).fontSize(14).fontWeight(FontWeight.Bold).fontColor('#FFFFFF').backgroundColor('#E5484D').borderRadius(21)
+                .enabled(!this.delPlaylistBusy)
+                .onClick((): void => { this.confirmDeleteMyPlaylist(); })
+            }
+            .width('100%').margin({ top: 4 })
           }
-        })
+          .width('84%')
+          .padding(20)
+          .backgroundColor('#122026')
+          .borderRadius(20)
+          .border({ width: 1, color: '#2A424A' })
+          .onClick((): void => {})
+        }
+        .width('100%').height('100%')
+        .zIndex(280)
+      }
+      if (this.showCreateDialog) {
+        Stack({ alignContent: Alignment.TopStart }) {
+          CreatePlaylistDialog({
+            onClose: (): void => { this.showCreateDialog = false; },
+            onCreated: (p: PlaylistSummary): void => {
+              if (this.tab !== 'mine') {
+                this.tab = 'mine';
+              }
+              this.subViewState = 'list';
+              AppStorage.setOrCreate<string>('subViewState', 'list');
+              this.loadTab();
+            }
+          })
+        }
+        .width('100%').height('100%')
+        .zIndex(290)
       }
       if (this.showPlShareDialog && this.plShareId.length > 0) {
-        PlaylistShareDialog({
-          playlistId: this.plShareId,
-          playlistTitle: this.plShareTitle,
-          plVisibility: this.plShareVis,
-          onClose: (): void => { this.showPlShareDialog = false; }
-        })
+        Stack({ alignContent: Alignment.TopStart }) {
+          PlaylistShareDialog({
+            playlistId: this.plShareId,
+            playlistTitle: this.plShareTitle,
+            playlistDescription: this.plShareDesc,
+            plVisibility: this.plShareVis,
+            onClose: (): void => {
+              this.showPlShareDialog = false;
+              if (this.subViewState === 'detail') {
+                this.plShareVis = this.curPlaylistVis;
+              } else {
+                this.loadTab();
+              }
+            },
+            onVisChanged: (v: string): void => {
+              this.plShareVis = v;
+              if (this.curPlaylistId === this.plShareId) {
+                this.curPlaylistVis = v;
+              }
+              for (let i = 0; i < this.playlists.length; i++) {
+                if (this.playlists[i].id === this.plShareId) {
+                  const np: PlaylistSummary = {
+                    id: this.playlists[i].id,
+                    title: this.playlists[i].title,
+                    description: this.playlists[i].description,
+                    posterUrl: this.playlists[i].posterUrl,
+                    posters: this.playlists[i].posters,
+                    count: this.playlists[i].count,
+                    ownerName: this.playlists[i].ownerName,
+                    visibility: v,
+                    privatePassword: this.playlists[i].privatePassword
+                  };
+                  const next: PlaylistSummary[] = this.playlists.slice();
+                  next[i] = np;
+                  this.playlists = next;
+                }
+              }
+            }
+          })
+        }
+        .width('100%').height('100%')
+        .zIndex(290)
       }
       if (this.showInputCodeDialog) {
-        InputShareCodeDialog({
-          onClose: (): void => { this.showInputCodeDialog = false; },
-          onAccepted: (code: string): void => {
-            this.tab = 'explore';
-            this.exploreShareCode = code;
-            this.subViewState = 'list';
-            AppStorage.setOrCreate<string>('subViewState', 'list');
-            this.loadTab();
-          },
-          onGoLogin: (): void => { this.goLoginFromSub(); }
-        })
+        Stack({ alignContent: Alignment.TopStart }) {
+          InputShareCodeDialog({
+            onClose: (): void => { this.showInputCodeDialog = false; },
+            onAccepted: (code: string): void => {
+              this.tab = 'explore';
+              this.exploreShareCode = code;
+              this.subViewState = 'list';
+              AppStorage.setOrCreate<string>('subViewState', 'list');
+              this.loadTab();
+            },
+            onGoLogin: (): void => { this.goLoginFromSub(); }
+          })
+        }
+        .width('100%').height('100%')
+        .zIndex(290)
       }
     }
     .width('100%').height('100%')
   }
 }
-
 // ==================== 3. 通知（官方站内通知） ====================
 @Component
 export struct NoticeSubView {

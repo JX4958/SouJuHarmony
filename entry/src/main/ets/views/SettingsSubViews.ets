@@ -141,6 +141,69 @@ struct SettingsMainPanel {
 
   private versionName: string = readSelfVersion().versionName;
   private versionCode: number = readSelfVersion().versionCode;
+  private scroller: Scroller = new Scroller();
+  private scrollRestoring: boolean = false;
+  private restoreTargetY: number = 0;
+  private restoreTries: number = 0;
+  private restoreTimer: number = -1;
+
+  aboutToAppear(): void {
+    // 只有「从设置进入子页再返回」才恢复设置滚动位置；从个人主页重新进入设置一律回到顶部
+    const allowRestore: boolean = AppStorage.get<boolean>('settingsRestoreScroll') === true;
+    AppStorage.setOrCreate<boolean>('settingsRestoreScroll', false);
+    const savedY: number = allowRestore ? (AppStorage.get<number>('settingsScrollY') ?? 0) : 0;
+    if (!allowRestore) {
+      AppStorage.setOrCreate<number>('settingsScrollY', 0);
+    }
+    if (savedY > 1) {
+      this.restoreTargetY = savedY;
+      this.scrollRestoring = true;
+      this.scheduleScrollRestore();
+    }
+  }
+
+  aboutToDisappear(): void {
+    if (this.restoreTimer >= 0) {
+      clearTimeout(this.restoreTimer);
+      this.restoreTimer = -1;
+    }
+    try {
+      const y: number = this.scroller.currentOffset().yOffset;
+      if (y > 1) {
+        AppStorage.setOrCreate<number>('settingsScrollY', Math.max(0, y));
+      }
+    } catch (e) {
+      // 忽略
+    }
+  }
+
+  private scheduleScrollRestore(): void {
+    if (this.restoreTargetY <= 0 || this.restoreTries > 6) {
+      this.scrollRestoring = false;
+      return;
+    }
+    this.restoreTries++;
+    const delay: number = this.restoreTries === 1 ? 90 : 160;
+    this.restoreTimer = setTimeout((): void => {
+      this.restoreTimer = -1;
+      try {
+        this.scroller.scrollTo({ xOffset: 0, yOffset: this.restoreTargetY, animation: false });
+      } catch (e) {
+        // 忽略
+      }
+      let curY: number = 0;
+      try {
+        curY = this.scroller.currentOffset().yOffset;
+      } catch (e2) {
+        // 忽略
+      }
+      if (Math.abs(curY - this.restoreTargetY) <= 4 || this.restoreTries >= 6) {
+        this.scrollRestoring = false;
+      } else {
+        this.scheduleScrollRestore();
+      }
+    }, delay);
+  }
 
   private speedText(): string {
     if (Math.abs(this.defaultSpeed - 1) < 0.01) {
@@ -233,7 +296,7 @@ struct SettingsMainPanel {
   }
 
   build() {
-    Scroll() {
+    Scroll(this.scroller) {
       Column({ space: 20 }) {
         // 分组 1：账号
         Column() {
@@ -429,6 +492,20 @@ struct SettingsMainPanel {
     .height('100%')
     .align(Alignment.Top)
     .scrollBar(BarState.Off)
+    .onDidScroll((_x: number, y: number): void => {
+      if (!this.scrollRestoring) {
+        AppStorage.setOrCreate<number>('settingsScrollY', Math.max(0, y));
+      }
+    })
+    .onAreaChange((_oldArea: Area, newArea: Area): void => {
+      if (this.scrollRestoring && this.restoreTargetY > 1 && newArea.height > 0) {
+        try {
+          this.scroller.scrollTo({ xOffset: 0, yOffset: this.restoreTargetY, animation: false });
+        } catch (e) {
+          // 忽略
+        }
+      }
+    })
   }
 }
 

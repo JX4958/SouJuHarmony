@@ -180,21 +180,19 @@ export struct HdsGlassScaffold {
     };
     const ratio: number = Math.max(0, Math.min(1, this.headerBlurRatio));
     if (this.headerKind !== 'pills') {
-      // 非首页吸顶胶囊页头：使用官方 GRADIENT_BLUR 滚动效果（enableScrollEffect=true）。
-      // originalStyle 滚动偏移为 0 时 blurRadius=0、maskExtraHeight=0（未上滑完全不模糊、无下方模糊带）；
-      // 上滑后在 blurEffectiveStartOffset~EndOffset 内平滑过渡到官方渐变模糊，范围用 maskExtraHeight 收窄。
+      // 非首页页头：常驻沉浸模糊（不依赖滚动触发，避免页面恢复滚动位置/转场重入时页头消失）。
+      // 模糊高度只覆盖页头本身（maskExtraHeight 收紧为 0），不再向页头下方多铺模糊带。
+      const blurR: number = Math.round(18 * ratio * 10) / 10;
       const styleDefault: TitleBarStyleOptions = {
-        blurStrategy: BlurStrategy.ENABLE,
+        blurStrategy: ratio <= 0.01 ? BlurStrategy.DISABLE : BlurStrategy.ENABLE,
         scrollEffectOpts: {
-          enableScrollEffect: true,
+          enableScrollEffect: false,
           scrollEffectType: ScrollEffectType.GRADIENT_BLUR,
-          enableRefreshOffsetChange: false,
-          blurEffectiveStartOffset: LengthMetrics.vp(16),
-          blurEffectiveEndOffset: LengthMetrics.vp(72)
+          enableRefreshOffsetChange: false
         },
         originalStyle: {
           backgroundStyle: {
-            blurRadius: 0,
+            blurRadius: blurR,
             maskExtraHeight: 0
           },
           contentStyle: {
@@ -205,8 +203,8 @@ export struct HdsGlassScaffold {
         },
         scrollEffectStyle: {
           backgroundStyle: {
-            blurRadius: 18,
-            maskExtraHeight: 6
+            blurRadius: blurR,
+            maskExtraHeight: 0
           },
           contentStyle: {
             titleStyle: {

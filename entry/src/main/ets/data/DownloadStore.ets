@@ -1,10 +1,12 @@
 // 离线缓存与下载：真实下载当前播放线路的媒体（mp4 直链 / m3u8 切片）到应用沙箱 downloads 目录，
 // 支持进度回调（AppStorage 'dlTick'）、取消/删除/重试、离线播放。
 import { preferences } from '@kit.ArkData';
-import { common } from '@kit.AbilityKit';
-import { fileIo } from '@kit.CoreFileKit';
+import { common, abilityAccessCtrl, Permissions } from '@kit.AbilityKit';
+import { fileIo, Environment } from '@kit.CoreFileKit';
 import { http } from '@kit.NetworkKit';
 import { DiagLog } from './DiagLog';
+
+const DOWNLOAD_PUBLIC_DIR: string = '搜剧影视';
 
 export interface DownloadTask {
   id: string;
@@ -40,8 +42,10 @@ const DL_UA: string = 'Mozilla/5.0 (Linux; HarmonyOS) AppleWebKit/537.36 (KHTML,
 export class DownloadStore {
   private static pref: preferences.Preferences | null = null;
   private static tasks: DownloadTask[] = [];
+  private static appCtx: common.Context | null = null;
   private static inited: boolean = false;
   private static dir: string = '';
+  private static usingPublic: boolean = false;
   private static reqs: Map<string, http.HttpRequest> = new Map<string, http.HttpRequest>();
   private static canceled: Set<string> = new Set<string>();
   private static lastNotify: number = 0;
@@ -53,14 +57,10 @@ export class DownloadStore {
       return;
     }
     DownloadStore.inited = true;
-    try {
-      DownloadStore.dir = ctx.filesDir + '/downloads';
-      if (!fileIo.accessSync(DownloadStore.dir)) {
-        fileIo.mkdirSync(DownloadStore.dir, true);
-      }
-    } catch (e) {
-      DownloadStore.dir = '';
-    }
+    DownloadStore.appCtx = ctx;
+    DownloadStore.dir = '';
+    DownloadStore.usingPublic = false;
+    DownloadStore.dirPath();
     try {
       DownloadStore.pref = preferences.getPreferencesSync(ctx, { name: 'souju_downloads' });
       const raw: string = DownloadStore.pref.getSync('dl_tasks_v1', '[]') as string;
@@ -86,40 +86,28 @@ export class DownloadStore {
       }
     }
     DownloadStore.tasks = kept;
-    // 清理不属于任何任务的残留目录（例如上次中断的 HLS 缓存目录）
-    try {
-      if (DownloadStore.dir.length > 0) {
-        const names: string[] = fileIo.listFileSync(DownloadStore.dir);
-        for (let i = 0; i < names.length; i++) {
-          const full: string = DownloadStore.dir + '/' + names[i];
-          try {
-            const st = fileIo.statSync(full);
-            if (!st.isDirectory()) {
-              continue;
-            }
-            let used: boolean = false;
-            for (let j = 0; j < kept.length; j++) {
-              const expected: string = DownloadStore.sanitize(kept[j].title + '_' + kept[j].epLabel) + '_' + DownloadStore.hashKey(kept[j].id);
-              if (expected === names[i]) {
-                used = true;
-                break;
-              }
-            }
-            if (!used) {
-              fileIo.rmdirSync(full);
-            }
-          } catch (e) {
-            // 单个目录清理失败忽略
-          }
-        }
-      }
-    } catch (e) {
-      // 忽略
-    }
     AppStorage.setOrCreate<number>('dlTick', 1);
     AppStorage.setOrCreate<number>('dlCount', DownloadStore.tasks.length);
     // 上次未完成/排队中的任务自动继续
     DownloadStore.pump();
+  }
+
+  // 请求「系统下载目录」读写权限（用户拒绝时自动退回应用沙箱目录）
+  static async ensurePermission(ctx: common.UIAbilityContext): Promise<boolean> {
+    try {
+      const at = abilityAccessCtrl.createAtManager();
+      const perms: Permissions[] = ['ohos.permission.READ_WRITE_DOWNLOAD_DIRECTORY'];
+      const res = await at.requestPermissionsFromUser(ctx, perms);
+      const ok: boolean = res.authResults !== undefined && res.authResults.length > 0 && res.authResults[0] === 0;
+      if (ok) {
+        DownloadStore.usingPublic = false;
+        DownloadStore.dir = '';
+        DownloadStore.dirPath();
+      }
+      return ok;
+    } catch (e) {
+      return false;
+    }
   }
 
   private static decode(raw: string): void {
@@ -224,12 +212,32 @@ export class DownloadStore {
     }
   }
 
+  // 下载根目录：优先系统 Download/搜剧影视（已授权时），否则退回应用沙箱 downloads
   static dirPath(): string {
-    if (DownloadStore.dir.length > 0) {
+    if (!DownloadStore.usingPublic) {
+      try {
+        const pub: string = Environment.getUserDownloadDir();
+        if (pub.length > 0) {
+          const root: string = pub + '/' + DOWNLOAD_PUBLIC_DIR;
+          if (!fileIo.accessSync(root)) {
+            fileIo.mkdirSync(root, true);
+          }
+          DownloadStore.dir = root;
+          DownloadStore.usingPublic = true;
+          return root;
+        }
+      } catch (e) {
+        // 未授权或设备不支持，退回沙箱
+      }
+    }
+    if (DownloadStore.dir.length > 0 && DownloadStore.usingPublic) {
+      return DownloadStore.dir;
+    }
+    if (DownloadStore.dir.length > 0 && !DownloadStore.usingPublic) {
       return DownloadStore.dir;
     }
     try {
-      const ctx = getContext() as common.Context;
+      const ctx: common.Context = DownloadStore.appCtx !== null ? DownloadStore.appCtx : (getContext() as common.Context);
       DownloadStore.dir = ctx.filesDir + '/downloads';
       if (!fileIo.accessSync(DownloadStore.dir)) {
         fileIo.mkdirSync(DownloadStore.dir, true);
@@ -265,12 +273,39 @@ export class DownloadStore {
     return h.toString(16);
   }
 
-  private static taskDirOf(t: DownloadTask): string {
-    const dir: string = DownloadStore.dirPath();
-    if (dir.length === 0) {
+  // 每部影片一个子文件夹：Download/搜剧影视/<影片名>/
+  private static movieDirOf(t: DownloadTask): string {
+    const root: string = DownloadStore.dirPath();
+    if (root.length === 0) {
       return '';
     }
-    return dir + '/' + DownloadStore.sanitize(t.title + '_' + t.epLabel) + '_' + DownloadStore.hashKey(t.id);
+    const movieDir: string = root + '/' + DownloadStore.sanitize(t.title);
+    try {
+      if (!fileIo.accessSync(movieDir)) {
+        fileIo.mkdirSync(movieDir, true);
+      }
+    } catch (e) {
+      // 创建失败由后续写入报错
+    }
+    return movieDir;
+  }
+
+  // 文件名以影片文字命名；多集时追加集名区分
+  private static fileBaseOf(t: DownloadTask): string {
+    const safeTitle: string = DownloadStore.sanitize(t.title);
+    const ep: string = t.epLabel.trim();
+    if (ep.length === 0 || ep === '正片' || ep === safeTitle) {
+      return safeTitle;
+    }
+    return safeTitle + '_' + DownloadStore.sanitize(ep);
+  }
+
+  private static taskDirOf(t: DownloadTask): string {
+    const movieDir: string = DownloadStore.movieDirOf(t);
+    if (movieDir.length === 0) {
+      return '';
+    }
+    return movieDir + '/' + DownloadStore.fileBaseOf(t) + '_hls';
   }
 
   // 同时下载的最大任务数（其余排队等待）
@@ -398,13 +433,29 @@ export class DownloadStore {
 
   private static rmTaskDir(t: DownloadTask): void {
     try {
-      const taskDir: string = DownloadStore.taskDirOf(t);
-      if (taskDir.length > 0 && fileIo.accessSync(taskDir)) {
+      const root: string = DownloadStore.dirPath();
+      if (root.length === 0) {
+        return;
+      }
+      const movieDir: string = root + '/' + DownloadStore.sanitize(t.title);
+      const taskDir: string = movieDir + '/' + DownloadStore.fileBaseOf(t) + '_hls';
+      if (fileIo.accessSync(taskDir)) {
         fileIo.rmdirSync(taskDir);
       }
-      const part: string = DownloadStore.dirPath() + '/' + DownloadStore.hashKey(t.id) + '.part';
+      const part: string = movieDir + '/' + DownloadStore.hashKey(t.id) + '.part';
       if (fileIo.accessSync(part)) {
         fileIo.unlinkSync(part);
+      }
+      // 影片文件夹已空时一并清理（rmdirSync 对非空目录会失败，安全忽略）
+      try {
+        if (fileIo.accessSync(movieDir)) {
+          const left: string[] = fileIo.listFileSync(movieDir);
+          if (left.length === 0) {
+            fileIo.rmdirSync(movieDir);
+          }
+        }
+      } catch (e2) {
+        // 忽略
       }
     } catch (e) {
       // 忽略删除异常
@@ -529,15 +580,14 @@ export class DownloadStore {
 
   // 直链（mp4 等）流式下载
   private static async runDirect(t: DownloadTask): Promise<void> {
-    const dir: string = DownloadStore.dirPath();
-    if (dir.length === 0) {
+    const movieDir: string = DownloadStore.movieDirOf(t);
+    if (movieDir.length === 0) {
       DownloadStore.fail(t, '存储目录不可用');
       return;
     }
-    const safeBase: string = DownloadStore.sanitize(t.title + '_' + t.epLabel);
-    const fileName: string = safeBase + '.mp4';
-    const tmpPath: string = dir + '/' + DownloadStore.hashKey(t.id) + '.part';
-    const finalPath: string = dir + '/' + fileName;
+    const fileName: string = DownloadStore.fileBaseOf(t) + '.mp4';
+    const tmpPath: string = movieDir + '/' + DownloadStore.hashKey(t.id) + '.part';
+    const finalPath: string = movieDir + '/' + fileName;
     let fd: number = -1;
     try {
       fd = fileIo.openSync(tmpPath, fileIo.OpenMode.CREATE | fileIo.OpenMode.READ_WRITE | fileIo.OpenMode.TRUNC).fd;
@@ -789,7 +839,7 @@ export class DownloadStore {
       if (segIdx === 0) {
         throw new Error('播放列表内没有可下载的分片');
       }
-      const localM3u8: string = taskDir + '/index.m3u8';
+      const localM3u8: string = taskDir + '/' + DownloadStore.fileBaseOf(t) + '.m3u8';
       const outFd: number = fileIo.openSync(localM3u8, fileIo.OpenMode.CREATE | fileIo.OpenMode.READ_WRITE | fileIo.OpenMode.TRUNC).fd;
       fileIo.writeSync(outFd, localLines.join('\n'));
       fileIo.closeSync(outFd);
@@ -797,7 +847,7 @@ export class DownloadStore {
         return;
       }
       t.filePath = localM3u8;
-      t.fileName = DownloadStore.sanitize(t.title + '_' + t.epLabel) + '.m3u8';
+      t.fileName = DownloadStore.fileBaseOf(t) + '.m3u8';
       t.status = 'done';
       t.speed = 0;
       DiagLog.add('download', 'HLS 缓存完成：' + t.title + ' ' + String(segIdx) + ' 片');

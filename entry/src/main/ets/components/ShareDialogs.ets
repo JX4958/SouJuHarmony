@@ -371,16 +371,22 @@ export struct InviteShareDialog {
 export struct PlaylistShareDialog {
   playlistId: string = '';
   playlistTitle: string = '';
+  playlistDescription: string = '';
   plVisibility: string = '';
   onClose: () => void = (): void => {};
+  onVisChanged: (vis: string) => void = (v: string): void => {};
 
   @State shortUrl: string = '';
   @State inviteCode: string = '';
   @State loading: boolean = true;
   @State errMsg: string = '';
   @State prog: number = 0;
+  @State vis: string = '';
+  @State visBusy: boolean = false;
+  @State pwdTip: string = '';
 
   aboutToAppear(): void {
+    this.vis = this.plVisibility.length > 0 ? this.plVisibility : 'only_self';
     this.loadShare();
     setTimeout((): void => {
       animateTo({ duration: 260, curve: Curve.Friction }, (): void => { this.prog = 1; });
@@ -390,6 +396,11 @@ export struct PlaylistShareDialog {
   private loadShare(): void {
     this.loading = true;
     this.errMsg = '';
+    if (this.vis === 'only_self') {
+      // 官方接口规则：仅自己可见的片单不允许生成分享链接（409 Only-self playlists cannot be shared）
+      this.loading = false;
+      return;
+    }
     AccountApi.createPlaylistShareLink(this.playlistId)
       .then((info) => {
         this.shortUrl = info.shortUrl.length > 0 ? info.shortUrl : info.shareUrl;
@@ -398,7 +409,40 @@ export struct PlaylistShareDialog {
       })
       .catch((e: Error): void => {
         this.loading = false;
-        this.errMsg = e.message && e.message.length > 0 ? e.message : '片单分享链接生成失败';
+        const msg: string = e.message && e.message.length > 0 ? e.message : '片单分享链接生成失败';
+        if (msg.indexOf('Only-self') >= 0 || msg.indexOf('only-self') >= 0 || msg.indexOf('409') >= 0) {
+          this.vis = 'only_self';
+          this.errMsg = '';
+        } else {
+          this.errMsg = msg;
+        }
+      });
+  }
+
+  // 先调整片单可见范围再生成分享链接（官方网页版分享前的同款处理）
+  private changeVisibilityThenShare(target: string): void {
+    if (this.visBusy) {
+      return;
+    }
+    this.visBusy = true;
+    this.errMsg = '';
+    AccountApi.updatePlaylistVisibility(this.playlistId, this.playlistTitle, target, 'auto', '', this.playlistDescription)
+      .then((pwd: string): void => {
+        this.visBusy = false;
+        this.vis = target;
+        if (pwd.length > 0) {
+          this.pwdTip = pwd;
+        }
+        this.onVisChanged(target);
+        this.loadShare();
+        if (target === 'private' && pwd.length > 0) {
+          toastTip('片单已设为密码访问，访问密码：' + pwd);
+        }
+      })
+      .catch((e: Error): void => {
+        this.visBusy = false;
+        const msg: string = e.message ?? '';
+        this.errMsg = msg.indexOf('401') >= 0 ? '登录状态已失效，请重新登录' : ('设置可见范围失败：' + (msg.length > 0 ? msg : '请稍后重试'));
       });
   }
 
@@ -442,11 +486,50 @@ export struct PlaylistShareDialog {
         }
         .width('100%')
 
-        if (this.errMsg.length > 0) {
+        if (this.vis === 'only_self') {
+          Column({ space: 12 }) {
+            Row({ space: 8 }) {
+              Image($r('app.media.ic_lock_open')).width(18).height(18).fillColor('#67E8F9')
+              Text('当前为「仅自己可见」，官方不支持直接分享').fontSize(14).fontWeight(FontWeight.Medium).fontColor('#F4FBFF').layoutWeight(1)
+            }
+            .width('100%')
+            Text('改为公开后即可生成分享链接，其他用户能在「发现片单」看到你的片单；若不想公开，可设为密码访问，仅拿到链接和密码的好友可查看。')
+              .fontSize(12.5).fontColor('#9CC4CC').lineHeight(19).width('100%')
+            if (this.errMsg.length > 0) {
+              Text(this.errMsg).fontSize(12.5).fontColor('#FF9A9A').width('100%')
+            }
+            if (this.visBusy) {
+              Row({ space: 8 }) {
+                LoadingProgress().width(18).height(18).color('#67E8F9')
+                Text('正在更新片单设置…').fontSize(12.5).fontColor('#9CC4CC')
+              }
+              .width('100%').justifyContent(FlexAlign.Center)
+            } else {
+              Button('改为公开并分享')
+                .width('100%').height(42).fontSize(14).fontWeight(FontWeight.Bold)
+                .fontColor('#031114').backgroundColor('#67E8F9').borderRadius(21)
+                .onClick((): void => { this.changeVisibilityThenShare('public'); })
+              Button('设为密码访问并分享')
+                .width('100%').height(42).fontSize(14).fontWeight(FontWeight.Medium)
+                .fontColor('#D5EBEF').backgroundColor('#1B2A30').borderRadius(21)
+                .border({ width: 1, color: '#2A424A' })
+                .onClick((): void => { this.changeVisibilityThenShare('private'); })
+            }
+          }
+          .width('100%').padding(16).backgroundColor('#182327').borderRadius(14)
+          .alignItems(HorizontalAlign.Start)
+        } else if (this.errMsg.length > 0) {
           Column({ space: 10 }) {
             Text(this.errMsg).fontSize(13).fontColor('#FF9A9A').width('100%')
+            if (this.pwdTip.length > 0) {
+              Text('访问密码：' + this.pwdTip).fontSize(13).fontColor('#67E8F9').width('100%')
+            }
             Button('重试').width('100%').height(40).backgroundColor('#67E8F9').fontColor('#031114').borderRadius(20)
               .onClick((): void => { this.loadShare(); })
+            if (this.vis === 'private') {
+              Button('改为公开并分享').width('100%').height(40).backgroundColor('#1B2A30').fontColor('#D5EBEF').borderRadius(20)
+                .onClick((): void => { this.changeVisibilityThenShare('public'); })
+            }
           }.width('100%').padding(14).backgroundColor('#182327').borderRadius(14)
         } else {
           Scroll() {
@@ -458,7 +541,7 @@ export struct PlaylistShareDialog {
               copyBtnValue: this.shortUrl,
               fields: this.shareFields(),
               loading: this.loading,
-              noteText: this.plVisibility === 'private' ? '此片单需要密码访问，好友打开链接时请提供片单访问密码。' : ''
+              noteText: this.vis === 'private' ? '此片单需要密码访问，好友打开链接时请提供片单访问密码。' + (this.pwdTip.length > 0 ? ('当前密码：' + this.pwdTip) : '') : ''
             })
           }
           .width('100%')

@@ -5,6 +5,7 @@
 import { media } from '@kit.MediaKit';
 import { BusinessError } from '@kit.BasicServicesKit';
 import { fileIo } from '@kit.CoreFileKit';
+import { ScreenKeepOn } from '../common/ScreenKeepOn';
 
 export function speedToEnum(mult: number): media.PlaybackSpeed {
   if (mult <= 0.6) {
@@ -55,6 +56,7 @@ export struct AvPlayerSurface {
   private loadedUrl: string = '';
   private loadSeq: number = 0;
   private disposed: boolean = false;
+  private keepOn: boolean = false;
   private preparing: boolean = false;
   private localFd: number = -1;
   private videoW: number = 0;
@@ -81,6 +83,7 @@ export struct AvPlayerSurface {
 
   aboutToDisappear(): void {
     this.disposed = true;
+    this.setKeepScreenOn(false);
     this.loadSeq++;
     this.preparing = false;
     this.closeLocalFd();
@@ -92,6 +95,18 @@ export struct AvPlayerSurface {
       } catch (e) {
         // 忽略释放异常
       }
+    }
+  }
+
+  private setKeepScreenOn(on: boolean): void {
+    if (this.keepOn === on) {
+      return;
+    }
+    this.keepOn = on;
+    if (on) {
+      ScreenKeepOn.acquire(this.xcId);
+    } else {
+      ScreenKeepOn.release(this.xcId);
     }
   }
 
@@ -125,6 +140,8 @@ export struct AvPlayerSurface {
           return;
         }
         this.onStateText(String(state));
+        // 只有真实处于播放状态才保持屏幕常亮，暂停/结束/错误/重置立即恢复系统锁屏
+        this.setKeepScreenOn(state === 'playing');
         if (state === 'initialized') {
           // 官方要求：initialized 状态下设置 surfaceId，然后 prepare
           this.tryPrepare();
@@ -170,6 +187,7 @@ export struct AvPlayerSurface {
           return;
         }
         this.preparing = false;
+        this.setKeepScreenOn(false);
         if (!this.disposed) {
           this.onError(err.code, String(err.message));
         }

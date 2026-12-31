@@ -2,8 +2,8 @@
   "app": {
     "bundleName": "com.JX.souju",
     "vendor": "JX",
-    "versionCode": 69,
-    "versionName": "1.6.7",
+    "versionCode": 70,
+    "versionName": "1.6.8",
     "icon": "$media:layered_image",
     "alternateIcons": [
       {

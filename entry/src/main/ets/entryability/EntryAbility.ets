@@ -7,6 +7,7 @@ import { DiagLog } from '../data/DiagLog';
 import { AccountApi } from '../data/AccountApi';
 import { FavoriteStore } from '../data/FavoriteStore';
 import { DownloadStore } from '../data/DownloadStore';
+import { ScreenKeepOn } from '../common/ScreenKeepOn';
 
 const TAG: string = 'SouJuHarmony';
 
@@ -48,6 +49,7 @@ export default class EntryAbility extends UIAbility {
     } catch (e) {
       this.mainWindow = null;
     }
+    ScreenKeepOn.bind(this.mainWindow);
     if (this.mainWindow !== null) {
       try {
         // 部分机型不支持该接口时会抛错，单独兜底，避免影响后面的沉浸式全屏
@@ -94,6 +96,7 @@ export default class EntryAbility extends UIAbility {
   }
 
   onWindowStageDestroy(): void {
+    ScreenKeepOn.reset();
     this.mainWindow = null;
   }
 

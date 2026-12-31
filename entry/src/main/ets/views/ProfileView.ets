@@ -13,7 +13,7 @@ import { promptAction, display } from '@kit.ArkUI';
 import { common } from '@kit.AbilityKit';
 import { Theme } from '../common/Theme';
 import { Router } from '../common/Router';
-import { HdsGlassScaffold } from '../common/HdsGlass';
+import { HdsGlassScaffold, GlassCircle } from '../common/HdsGlass';
 import { GrowthCard, LevelBadge } from '../components/LevelBadge';
 import { PosterCard } from '../components/Widgets';
 import { AccountApi, CaptchaInfo } from '../data/AccountApi';
@@ -40,6 +40,7 @@ const EMAIL: string = 'jx4958@outlook.com';
 @Component
 export struct ProfileView {
   @StorageProp('topPad') topPad: number = 36;
+  @StorageProp('kbHeight') kbHeight: number = 0;
   @State winW: number = 392;
   @StorageLink('accAuthed') accAuthed: boolean = false;
   @StorageLink('accName') accName: string = '';
@@ -60,6 +61,7 @@ export struct ProfileView {
   @StorageLink('localVideoCount') localCount: number = 0;
   // 弹窗状态
   @State showLogin: boolean = false;
+  @StorageLink('loginPanelOpen') loginPanelOpen: boolean = false;
   @State showBenefits: boolean = false;
   @State showShare: boolean = false;
   @StorageLink('requestProfileLogin') @Watch('onReqProfileLogin') requestProfileLogin: number = 0;
@@ -135,6 +137,7 @@ export struct ProfileView {
     this.loginError = '';
     this.loginPassword = '';
     this.showLogin = true;
+    this.loginPanelOpen = true;
   }
 
   private async submitLogin(): Promise<void> {
@@ -164,6 +167,7 @@ export struct ProfileView {
       }
       this.loginLoading = false;
       this.showLogin = false;
+      this.loginPanelOpen = false;
       this.toast('已登录官方账号：' + (AppStorage.get<string>('accName') ?? ''));
     } catch (e) {
       this.loginLoading = false;
@@ -209,6 +213,7 @@ export struct ProfileView {
       this.loginError = '';
       this.loginPassword = '';
       this.showLogin = true;
+      this.loginPanelOpen = true;
     }
   }
 
@@ -382,18 +387,20 @@ export struct ProfileView {
           .fontWeight(FontWeight.Bold)
           .fontColor('#F4FBFF')
           .layoutWeight(1)
-        Text('关闭')
-          .fontSize(13)
-          .fontColor('#94B8C0')
-          .padding({ left: 12, right: 6, top: 6, bottom: 6 })
-          .onClick((): void => {
+        GlassCircle({
+          iconRes: $r('app.media.ic_close_thin'),
+          btnSize: 38,
+          glyphSize: 20,
+          onTap: (): void => {
             if (!this.loginLoading) {
               this.showLogin = false;
+              this.loginPanelOpen = false;
             }
-          })
+          }
+        })
       }
       .width('100%')
-      .margin({ bottom: 16 })
+      .margin({ bottom: this.kbHeight > 8 ? 8 : 16 })
 
       // Tab 切换
       Row({ space: 10 }) {
@@ -424,12 +431,12 @@ export struct ProfileView {
           })
       }
       .width('100%')
-      .margin({ bottom: 18 })
+      .margin({ bottom: this.kbHeight > 8 ? 10 : 18 })
 
       // 账号与密码
       TextInput({ placeholder: '账号（字母/数字/邮箱，至少 3 位）', text: this.loginAccount })
         .width('100%')
-        .height(46)
+        .height(this.kbHeight > 8 ? 42 : 46)
         .fontSize(14)
         .fontColor('#F4FBFF')
         .placeholderColor('#6E8E96')
@@ -441,33 +448,33 @@ export struct ProfileView {
       TextInput({ placeholder: '登录密码', text: this.loginPassword })
         .type(InputType.Password)
         .width('100%')
-        .height(46)
+        .height(this.kbHeight > 8 ? 42 : 46)
         .fontSize(14)
         .fontColor('#F4FBFF')
         .placeholderColor('#6E8E96')
         .backgroundColor('#162227')
         .borderRadius(12)
-        .margin({ top: 12 })
+        .margin({ top: this.kbHeight > 8 ? 8 : 12 })
         .padding({ left: 14, right: 14 })
         .onChange((v: string): void => { this.loginPassword = v; })
 
       if (this.loginMode === 'register') {
         TextInput({ placeholder: '邀请码（选填，填写可获额外奖励）', text: this.inviteCode })
           .width('100%')
-          .height(46)
+          .height(this.kbHeight > 8 ? 42 : 46)
           .fontSize(14)
           .fontColor('#F4FBFF')
           .placeholderColor('#6E8E96')
           .backgroundColor('#162227')
           .borderRadius(12)
-          .margin({ top: 12 })
+          .margin({ top: this.kbHeight > 8 ? 8 : 12 })
           .padding({ left: 14, right: 14 })
           .onChange((v: string): void => { this.inviteCode = v; })
 
         Row({ space: 10 }) {
           TextInput({ placeholder: '图形验证码', text: this.captchaAnswer })
             .width('100%')
-            .height(46)
+            .height(this.kbHeight > 8 ? 42 : 46)
             .fontSize(14)
             .fontColor('#F4FBFF')
             .placeholderColor('#6E8E96')
@@ -496,7 +503,7 @@ export struct ProfileView {
           }
         }
         .width('100%')
-        .margin({ top: 12 })
+        .margin({ top: this.kbHeight > 8 ? 8 : 12 })
       }
 
       if (this.loginError.length > 0) {
@@ -509,30 +516,33 @@ export struct ProfileView {
 
       Button(this.loginLoading ? '正在处理…' : (this.loginMode === 'login' ? '登录' : '注册并登录'))
         .width('100%')
-        .height(46)
+        .height(this.kbHeight > 8 ? 42 : 46)
         .fontSize(16)
         .fontWeight(FontWeight.Bold)
         .fontColor('#031114')
         .backgroundColor(this.loginLoading ? '#3D7D86' : '#67E8F9')
         .borderRadius(23)
-        .margin({ top: 20 })
+        .margin({ top: this.kbHeight > 8 ? 12 : 20 })
         .enabled(!this.loginLoading)
         .onClick((): void => {
           this.submitLogin();
         })
 
-      Text('与官方账号体系互通，登录后自动同步成长等级、词元额度与片单收藏')
-        .fontSize(11)
-        .fontColor('#7BA0A8')
-        .textAlign(TextAlign.Center)
-        .width('100%')
-        .margin({ top: 14, bottom: 24 })
+      if (this.kbHeight <= 8) {
+        Text('与官方账号体系互通，登录后自动同步成长等级、词元额度与片单收藏')
+          .fontSize(11)
+          .fontColor('#7BA0A8')
+          .textAlign(TextAlign.Center)
+          .width('100%')
+          .margin({ top: 14, bottom: 24 })
+      }
     }
     .width('100%')
-    .padding({ left: 20, right: 20, top: 20, bottom: 10 })
+    .padding({ left: 20, right: 20, top: this.kbHeight > 8 ? 12 : 20, bottom: this.kbHeight > 8 ? 8 : 10 })
     .backgroundColor('#0E181C')
     .borderRadius(24)
     .border({ width: 1, color: '#2E67E8F9' })
+    .shadow({ radius: 34, color: '#99000000', offsetX: 0, offsetY: 16 })
   }
 
   @Builder
@@ -948,11 +958,22 @@ export struct ProfileView {
       // 登录/注册居中面板（避开底部悬浮 Tab 栏）
       if (this.showLogin) {
         Column() {
-          this.loginPanel()
+          Scroll() {
+            Column() {
+              this.loginPanel()
+            }
+            .width('100%')
+            .padding({ left: 16, right: 16, top: this.kbHeight > 8 ? this.topPad + 6 : 16, bottom: 16 })
+          }
+          .width('100%')
+          .height(this.kbHeight > 8 ? ('calc(100% - ' + String(this.kbHeight) + 'vp)') : '100%')
+          .align(this.kbHeight > 8 ? Alignment.Top : Alignment.Center)
+          .scrollBar(BarState.Off)
+          .edgeEffect(EdgeEffect.None)
         }
         .width('100%').height('100%')
-        .justifyContent(FlexAlign.Center)
-        .padding({ left: 16, right: 16 })
+        .backgroundColor('#8C000000')
+        .backdropBlur(22)
         .zIndex(100)
       }
 

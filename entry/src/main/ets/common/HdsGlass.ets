@@ -416,14 +416,6 @@ export struct HdsGlassScaffold {
                 this.onHistory();
               }
             })
-            GlassCircleBtn({
-              iconRes: $r('app.media.ic_compose'),
-              btnSize: 38,
-              glyphSize: 19,
-              onTap: (): void => {
-                this.onCompose();
-              }
-            })
           }
         }
       }

@@ -937,6 +937,7 @@ export struct DetailView {
     this.lastHeroRouteId = this.routeId;
     this.expanded = false;
     this.fav = FavoriteStore.isFav(this.routeId);
+    this.favMembers = {};
     this.clearFlyTimers();
     this.exiting = false;
     this.cardX = 0;
@@ -957,6 +958,21 @@ export struct DetailView {
 
   private onFavStoreTick(): void {
     this.fav = FavoriteStore.isFav(this.routeId);
+  }
+
+  // 本片是否已加入任意自定义片单（只要在任一自己的片单里，收藏按钮就显示实心状态）
+  private inAnyPlaylist(): boolean {
+    const keys: string[] = Object.keys(this.favMembers);
+    for (let i = 0; i < keys.length; i++) {
+      if (this.favMembers[keys[i]] === true) {
+        return true;
+      }
+    }
+    return false;
+  }
+
+  private isCollected(): boolean {
+    return this.fav || this.inAnyPlaylist();
   }
 
   private mainEps(): Episode[] {
@@ -994,7 +1010,11 @@ export struct DetailView {
       }
       this.detail = d;
       this.refreshDl();
+      this.favMembers = {};
       this.fav = FavoriteStore.isFav(this.routeId);
+      if (this.accAuthed) {
+        this.reloadFavPlaylists();
+      }
       Store.addHistory({
         id: d.id,
         title: d.title,
@@ -1367,11 +1387,16 @@ export struct DetailView {
     return !this.detailFullScreen && !this.cardOpening && this.winW >= 840 && this.winW > this.screenH;
   }
 
+  // 平板横屏版式（不受卡片转场影响）：开合转场期间也按最终双栏版式渲染，避免先全屏单栏再闪切双栏
+  private tabletLayout(): boolean {
+    return !this.detailFullScreen && this.winW >= 840 && this.winW > this.screenH;
+  }
+
   private playerBoxHeight(): number {
     if (this.detailFullScreen) {
       return 0;
     }
-    const colW: number = this.tabletWide() ? Math.max(360, this.winW - 360) : this.winW;
+    const colW: number = this.tabletLayout() ? Math.max(360, this.winW - 360) : this.winW;
     return Math.round(colW * 9 / 16);
   }
 
@@ -1486,7 +1511,7 @@ export struct DetailView {
         .opacity(this.cardOpening ? 1 : this.cardBgAlpha)
         .hitTestBehavior(HitTestMode.None)
       Column() {
-        if (this.tabletWide()) {
+        if (this.tabletLayout()) {
           // 平板横屏详情页：主内容区（播放器 + 剧集信息/选集/猜你喜欢） + 右侧评论侧栏（键盘弹出时整体收缩到键盘上方）
           Row() {
             Column() {
@@ -3855,7 +3880,7 @@ Row({ space: 14 }) {
     Row() {
       Row() {
         GlassCircleBtn({
-          iconRes: $r('app.media.ic_fav'),
+          iconRes: this.isCollected() ? $r('app.media.ic_fav') : $r('app.media.ic_heart_line'),
           btnSize: 46,
           glyphSize: 23,
           onTap: (): void => { this.openFavPanel(); }
@@ -4175,10 +4200,10 @@ Row({ space: 14 }) {
             .width('100%')
             .height(54)
           Row() {
-            Text(this.fav ? '已收藏' : '收藏')
+            Text(this.isCollected() ? '已收藏' : '收藏')
               .fontSize(11.5)
-              .fontWeight(this.fav ? FontWeight.Medium : FontWeight.Normal)
-              .fontColor(this.fav ? Theme.ACCENT : '#C8D6DA')
+              .fontWeight(this.isCollected() ? FontWeight.Medium : FontWeight.Normal)
+              .fontColor(this.isCollected() ? Theme.ACCENT : '#C8D6DA')
               .textAlign(TextAlign.Center)
               .layoutWeight(1)
             Text(this.cmTotal > 0 ? ('评论 ' + String(this.cmTotal)) : '评论')
@@ -4489,7 +4514,7 @@ Row({ space: 14 }) {
       })
     }
     .width('100%')
-    .padding({ left: 20, right: 18, top: 18, bottom: 12 })
+    .padding({ left: 20, right: 18, top: this.tabletWide() && !this.detailFullScreen ? this.topPad + 14 : 18, bottom: 12 })
     .alignItems(VerticalAlign.Center)
   }
 
@@ -4543,7 +4568,7 @@ Row({ space: 14 }) {
   sourceSheet() {
     if ((this.showLines || this.srcSheetProg > 0.01) && !this.cardOpening) {
       Column() {
-        if (!this.detailFullScreen) {
+        if (!this.detailFullScreen && !this.tabletWide()) {
           Column().width('100%').layoutWeight(1)
         }
         Column() {
@@ -4617,18 +4642,19 @@ Row({ space: 14 }) {
           .scrollBar(BarState.Off)
           .layoutWeight(1)
         }
-        .width(this.detailFullScreen ? 330 : '100%')
-        .height(this.detailFullScreen ? '90%' : this.belowPlayerSheetHeightVp())
-        .backgroundColor(this.detailFullScreen ? '#D9141E26' : '#131B22')
-        .borderRadius(this.detailFullScreen ? 18 : { topLeft: 26, topRight: 26 })
-        .border({ width: 0.8, color: '#2A3A45' })
+        .width(this.detailFullScreen ? 330 : (this.tabletWide() ? 360 : '100%'))
+        .height(this.detailFullScreen ? '90%' : (this.tabletWide() ? '100%' : this.belowPlayerSheetHeightVp()))
+        .backgroundColor(this.detailFullScreen ? '#D9141E26' : (this.tabletWide() ? '#0B1216' : '#131B22'))
+        .borderRadius(this.detailFullScreen ? 18 : (this.tabletWide() ? 0 : { topLeft: 26, topRight: 26 }))
+        .border(this.tabletWide() && !this.detailFullScreen ? { width: { left: 0.8 }, color: '#1D2B33' } : { width: 0.8, color: '#2A3A45' })
         .clip(true)
         .onClick((): void => {})
-        .translate(this.detailFullScreen ? { x: (1 - this.srcSheetProg) * 380, y: 0 } : { x: 0, y: (1 - this.srcSheetProg) * (this.belowPlayerSheetHeightVp() + 60) })
+        .translate((this.detailFullScreen || this.tabletWide()) ? { x: (1 - this.srcSheetProg) * 380, y: 0 } : { x: 0, y: (1 - this.srcSheetProg) * (this.belowPlayerSheetHeightVp() + 60) })
         .opacity(this.srcSheetProg)
       }
-      .width('100%')
+      .width(this.tabletWide() ? 360 : '100%')
       .height('100%')
+      .position(this.tabletWide() ? { x: this.winW - 360, y: 0 } : { x: 0, y: 0 })
       .justifyContent(this.detailFullScreen ? FlexAlign.Center : FlexAlign.End)
       .alignItems(this.detailFullScreen ? HorizontalAlign.End : HorizontalAlign.Center)
       .padding(this.detailFullScreen ? { right: 24, top: 8, bottom: 8 } : {})
@@ -4647,7 +4673,7 @@ Row({ space: 14 }) {
   introSheet() {
     if (this.showIntroPanel || this.introSheetProg > 0.01) {
       Column() {
-        if (!this.detailFullScreen) {
+        if (!this.detailFullScreen && !this.tabletWide()) {
           Column().width('100%').layoutWeight(1)
         }
         Column() {
@@ -4747,18 +4773,19 @@ Row({ space: 14 }) {
           .scrollBar(BarState.Off)
           .layoutWeight(1)
         }
-        .width(this.detailFullScreen ? 330 : '100%')
-        .height(this.detailFullScreen ? '90%' : this.belowPlayerSheetHeightVp())
-        .backgroundColor(this.detailFullScreen ? '#D9141E26' : '#131B22')
-        .borderRadius(this.detailFullScreen ? 18 : { topLeft: 26, topRight: 26 })
-        .border({ width: 0.8, color: '#2A3A45' })
+        .width(this.detailFullScreen ? 330 : (this.tabletWide() ? 360 : '100%'))
+        .height(this.detailFullScreen ? '90%' : (this.tabletWide() ? '100%' : this.belowPlayerSheetHeightVp()))
+        .backgroundColor(this.detailFullScreen ? '#D9141E26' : (this.tabletWide() ? '#0B1216' : '#131B22'))
+        .borderRadius(this.detailFullScreen ? 18 : (this.tabletWide() ? 0 : { topLeft: 26, topRight: 26 }))
+        .border(this.tabletWide() && !this.detailFullScreen ? { width: { left: 0.8 }, color: '#1D2B33' } : { width: 0.8, color: '#2A3A45' })
         .clip(true)
         .onClick((): void => {})
-        .translate(this.detailFullScreen ? { x: (1 - this.introSheetProg) * 380, y: 0 } : { x: 0, y: (1 - this.introSheetProg) * (this.belowPlayerSheetHeightVp() + 60) })
+        .translate((this.detailFullScreen || this.tabletWide()) ? { x: (1 - this.introSheetProg) * 380, y: 0 } : { x: 0, y: (1 - this.introSheetProg) * (this.belowPlayerSheetHeightVp() + 60) })
         .opacity(this.introSheetProg)
       }
-      .width('100%')
+      .width(this.tabletWide() ? 360 : '100%')
       .height('100%')
+      .position(this.tabletWide() ? { x: this.winW - 360, y: 0 } : { x: 0, y: 0 })
       .justifyContent(this.detailFullScreen ? FlexAlign.Center : FlexAlign.End)
       .alignItems(this.detailFullScreen ? HorizontalAlign.End : HorizontalAlign.Center)
       .padding(this.detailFullScreen ? { right: 24, top: 8, bottom: 8 } : {})
@@ -4777,7 +4804,7 @@ Row({ space: 14 }) {
   commentSheet() {
     if (this.showCommentPanel || this.commentSheetProg > 0.01) {
       Column() {
-        if (!this.detailFullScreen) {
+        if (!this.detailFullScreen && !this.tabletWide()) {
           Column().width('100%').layoutWeight(1)
         }
         Column() {
@@ -4928,18 +4955,19 @@ Row({ space: 14 }) {
           .padding({ left: 14, right: 14, top: 8, bottom: this.bottomPad + 10 + (this.kbHeight > 8 && !this.detailFullScreen ? this.kbHeight : 0) })
           .backgroundColor('#172128')
         }
-        .width(this.detailFullScreen ? 340 : '100%')
-        .height(this.detailFullScreen ? '86%' : this.belowPlayerSheetHeightVp())
-        .backgroundColor(this.detailFullScreen ? '#D9141E26' : '#131B22')
-        .borderRadius(this.detailFullScreen ? 18 : { topLeft: 26, topRight: 26 })
-        .border({ width: 0.8, color: '#2A3A45' })
+        .width(this.detailFullScreen ? 340 : (this.tabletWide() ? 360 : '100%'))
+        .height(this.detailFullScreen ? '86%' : (this.tabletWide() ? '100%' : this.belowPlayerSheetHeightVp()))
+        .backgroundColor(this.detailFullScreen ? '#D9141E26' : (this.tabletWide() ? '#0B1216' : '#131B22'))
+        .borderRadius(this.detailFullScreen ? 18 : (this.tabletWide() ? 0 : { topLeft: 26, topRight: 26 }))
+        .border(this.tabletWide() && !this.detailFullScreen ? { width: { left: 0.8 }, color: '#1D2B33' } : { width: 0.8, color: '#2A3A45' })
         .clip(true)
         .onClick((): void => {})
-        .translate(this.detailFullScreen ? { x: (1 - this.commentSheetProg) * 380, y: 0 } : { x: 0, y: (1 - this.commentSheetProg) * (this.belowPlayerSheetHeightVp() + 60) })
+        .translate((this.detailFullScreen || this.tabletWide()) ? { x: (1 - this.commentSheetProg) * 380, y: 0 } : { x: 0, y: (1 - this.commentSheetProg) * (this.belowPlayerSheetHeightVp() + 60) })
         .opacity(this.commentSheetProg)
       }
-      .width('100%')
+      .width(this.tabletWide() ? 360 : '100%')
       .height('100%')
+      .position(this.tabletWide() ? { x: this.winW - 360, y: 0 } : { x: 0, y: 0 })
       .justifyContent(this.detailFullScreen ? FlexAlign.Center : FlexAlign.End)
       .alignItems(this.detailFullScreen ? HorizontalAlign.End : HorizontalAlign.Center)
       .padding(this.detailFullScreen ? { right: 24, top: 8, bottom: 8 } : {})
@@ -4958,7 +4986,7 @@ Row({ space: 14 }) {
   favSheet() {
     if (this.showFavPanel || this.favSheetProg > 0.01) {
       Column() {
-        if (!this.detailFullScreen) {
+        if (!this.detailFullScreen && !this.tabletWide()) {
           Column().width('100%').layoutWeight(1)
         }
         Column() {
@@ -5109,18 +5137,19 @@ Row({ space: 14 }) {
           .padding({ left: 18, right: 18, top: 10, bottom: this.bottomPad + 14 })
           .backgroundColor('#131B22')
         }
-        .width(this.detailFullScreen ? 340 : '100%')
-        .height(this.detailFullScreen ? '86%' : this.belowPlayerSheetHeightVp())
-        .backgroundColor(this.detailFullScreen ? '#D9141E26' : '#131B22')
-        .borderRadius(this.detailFullScreen ? 18 : { topLeft: 26, topRight: 26 })
-        .border({ width: 0.8, color: '#2A3A45' })
+        .width(this.detailFullScreen ? 340 : (this.tabletWide() ? 360 : '100%'))
+        .height(this.detailFullScreen ? '86%' : (this.tabletWide() ? '100%' : this.belowPlayerSheetHeightVp()))
+        .backgroundColor(this.detailFullScreen ? '#D9141E26' : (this.tabletWide() ? '#0B1216' : '#131B22'))
+        .borderRadius(this.detailFullScreen ? 18 : (this.tabletWide() ? 0 : { topLeft: 26, topRight: 26 }))
+        .border(this.tabletWide() && !this.detailFullScreen ? { width: { left: 0.8 }, color: '#1D2B33' } : { width: 0.8, color: '#2A3A45' })
         .clip(true)
         .onClick((): void => {})
-        .translate(this.detailFullScreen ? { x: (1 - this.favSheetProg) * 380, y: 0 } : { x: 0, y: (1 - this.favSheetProg) * (this.belowPlayerSheetHeightVp() + 60) })
+        .translate((this.detailFullScreen || this.tabletWide()) ? { x: (1 - this.favSheetProg) * 380, y: 0 } : { x: 0, y: (1 - this.favSheetProg) * (this.belowPlayerSheetHeightVp() + 60) })
         .opacity(this.favSheetProg)
       }
-      .width('100%')
+      .width(this.tabletWide() ? 360 : '100%')
       .height('100%')
+      .position(this.tabletWide() ? { x: this.winW - 360, y: 0 } : { x: 0, y: 0 })
       .justifyContent(this.detailFullScreen ? FlexAlign.Center : FlexAlign.End)
       .alignItems(this.detailFullScreen ? HorizontalAlign.End : HorizontalAlign.Center)
       .padding(this.detailFullScreen ? { right: 24, top: 8, bottom: 8 } : {})
@@ -5139,7 +5168,7 @@ Row({ space: 14 }) {
   epSheet() {
     if (this.showEpPanel || this.epSheetProg > 0.01) {
       Column() {
-        if (!this.detailFullScreen) {
+        if (!this.detailFullScreen && !this.tabletWide()) {
           Column().width('100%').layoutWeight(1)
         }
         Column() {
@@ -5178,18 +5207,19 @@ Row({ space: 14 }) {
           .scrollBar(BarState.Off)
           .layoutWeight(1)
         }
-        .width(this.detailFullScreen ? 330 : '100%')
-        .height(this.detailFullScreen ? '90%' : this.belowPlayerSheetHeightVp())
-        .backgroundColor(this.detailFullScreen ? '#D9141E26' : '#131B22')
-        .borderRadius(this.detailFullScreen ? 18 : { topLeft: 26, topRight: 26 })
-        .border({ width: 0.8, color: '#2A3A45' })
+        .width(this.detailFullScreen ? 330 : (this.tabletWide() ? 360 : '100%'))
+        .height(this.detailFullScreen ? '90%' : (this.tabletWide() ? '100%' : this.belowPlayerSheetHeightVp()))
+        .backgroundColor(this.detailFullScreen ? '#D9141E26' : (this.tabletWide() ? '#0B1216' : '#131B22'))
+        .borderRadius(this.detailFullScreen ? 18 : (this.tabletWide() ? 0 : { topLeft: 26, topRight: 26 }))
+        .border(this.tabletWide() && !this.detailFullScreen ? { width: { left: 0.8 }, color: '#1D2B33' } : { width: 0.8, color: '#2A3A45' })
         .clip(true)
         .onClick((): void => {})
-        .translate(this.detailFullScreen ? { x: (1 - this.epSheetProg) * 380, y: 0 } : { x: 0, y: (1 - this.epSheetProg) * (this.belowPlayerSheetHeightVp() + 60) })
+        .translate((this.detailFullScreen || this.tabletWide()) ? { x: (1 - this.epSheetProg) * 380, y: 0 } : { x: 0, y: (1 - this.epSheetProg) * (this.belowPlayerSheetHeightVp() + 60) })
         .opacity(this.epSheetProg)
       }
-      .width('100%')
+      .width(this.tabletWide() ? 360 : '100%')
       .height('100%')
+      .position(this.tabletWide() ? { x: this.winW - 360, y: 0 } : { x: 0, y: 0 })
       .justifyContent(this.detailFullScreen ? FlexAlign.Center : FlexAlign.End)
       .alignItems(this.detailFullScreen ? HorizontalAlign.End : HorizontalAlign.Center)
       .padding(this.detailFullScreen ? { right: 24, top: 8, bottom: 8 } : {})
@@ -5208,7 +5238,7 @@ Row({ space: 14 }) {
   feedbackSheet() {
     if (this.showFeedbackPanel || this.feedbackSheetProg > 0.01) {
       Column() {
-        if (!this.detailFullScreen) {
+        if (!this.detailFullScreen && !this.tabletWide()) {
           Column().width('100%').layoutWeight(1)
         }
         Column() {
@@ -5262,18 +5292,19 @@ Row({ space: 14 }) {
           .align(Alignment.Top)
           .layoutWeight(1)
         }
-        .width(this.detailFullScreen ? 330 : '100%')
-        .height(this.detailFullScreen ? '80%' : this.belowPlayerSheetHeightVp())
-        .backgroundColor(this.detailFullScreen ? '#D9141E26' : '#131B22')
-        .borderRadius(this.detailFullScreen ? 18 : { topLeft: 26, topRight: 26 })
-        .border({ width: 0.8, color: '#2A3A45' })
+        .width(this.detailFullScreen ? 330 : (this.tabletWide() ? 360 : '100%'))
+        .height(this.detailFullScreen ? '80%' : (this.tabletWide() ? '100%' : this.belowPlayerSheetHeightVp()))
+        .backgroundColor(this.detailFullScreen ? '#D9141E26' : (this.tabletWide() ? '#0B1216' : '#131B22'))
+        .borderRadius(this.detailFullScreen ? 18 : (this.tabletWide() ? 0 : { topLeft: 26, topRight: 26 }))
+        .border(this.tabletWide() && !this.detailFullScreen ? { width: { left: 0.8 }, color: '#1D2B33' } : { width: 0.8, color: '#2A3A45' })
         .clip(true)
         .onClick((): void => {})
-        .translate(this.detailFullScreen ? { x: (1 - this.feedbackSheetProg) * 380, y: 0 } : { x: 0, y: (1 - this.feedbackSheetProg) * (this.belowPlayerSheetHeightVp() + 60) })
+        .translate((this.detailFullScreen || this.tabletWide()) ? { x: (1 - this.feedbackSheetProg) * 380, y: 0 } : { x: 0, y: (1 - this.feedbackSheetProg) * (this.belowPlayerSheetHeightVp() + 60) })
         .opacity(this.feedbackSheetProg)
       }
-      .width('100%')
+      .width(this.tabletWide() ? 360 : '100%')
       .height('100%')
+      .position(this.tabletWide() ? { x: this.winW - 360, y: 0 } : { x: 0, y: 0 })
       .justifyContent(this.detailFullScreen ? FlexAlign.Center : FlexAlign.End)
       .alignItems(this.detailFullScreen ? HorizontalAlign.End : HorizontalAlign.Center)
       .padding(this.detailFullScreen ? { right: 24, top: 8, bottom: 8 } : {})
@@ -5843,19 +5874,20 @@ Row({ space: 14 }) {
           .scrollBar(BarState.Off)
           .align(Alignment.Top)
         }
-        .width('100%')
-        .height('82%')
-        .backgroundColor('#131B22')
-        .borderRadius({ topLeft: 24, topRight: 24 })
-        .border({ width: { top: 0.8 }, color: '#2A3A45' })
+        .width(this.tabletWide() ? 360 : '100%')
+        .height(this.tabletWide() ? '100%' : '82%')
+        .backgroundColor(this.tabletWide() ? '#0B1216' : '#131B22')
+        .borderRadius(this.tabletWide() ? 0 : { topLeft: 24, topRight: 24 })
+        .border(this.tabletWide() ? { width: { left: 0.8 }, color: '#1D2B33' } : { width: { top: 0.8 }, color: '#2A3A45' })
         .onClick((): void => {})
       }
-      .width('100%')
+      .width(this.tabletWide() ? 360 : '100%')
       .height('100%')
+      .position(this.tabletWide() ? { x: this.winW - 360, y: 0 } : { x: 0, y: 0 })
       .justifyContent(FlexAlign.End)
-      .backgroundColor('#8A000000')
+      .backgroundColor(this.tabletWide() ? Color.Transparent : '#8A000000')
       .zIndex(87)
-      .transition(TransitionEffect.translate({ y: 200 }))
+      .transition(this.tabletWide() ? TransitionEffect.translate({ x: 380 }) : TransitionEffect.translate({ y: 200 }))
       .onClick((): void => {
         this.showDownloadPanel = false;
       })
@@ -6045,18 +6077,19 @@ Row({ space: 14 }) {
           .scrollBar(BarState.Off)
           .layoutWeight(1)
         }
-        .width(this.detailFullScreen ? 330 : '100%')
-        .height(this.detailFullScreen ? '90%' : this.belowPlayerSheetHeightVp())
-        .backgroundColor(this.detailFullScreen ? '#D9141E26' : '#131B22')
-        .borderRadius(this.detailFullScreen ? 18 : { topLeft: 26, topRight: 26 })
-        .border({ width: 0.8, color: '#2A3A45' })
+        .width(this.detailFullScreen ? 330 : (this.tabletWide() ? 360 : '100%'))
+        .height(this.detailFullScreen ? '90%' : (this.tabletWide() ? '100%' : this.belowPlayerSheetHeightVp()))
+        .backgroundColor(this.detailFullScreen ? '#D9141E26' : (this.tabletWide() ? '#0B1216' : '#131B22'))
+        .borderRadius(this.detailFullScreen ? 18 : (this.tabletWide() ? 0 : { topLeft: 26, topRight: 26 }))
+        .border(this.tabletWide() && !this.detailFullScreen ? { width: { left: 0.8 }, color: '#1D2B33' } : { width: 0.8, color: '#2A3A45' })
         .clip(true)
         .onClick((): void => {})
-        .translate(this.detailFullScreen ? { x: 0, y: 0 } : { x: 0, y: (1 - this.settingsSheetProg) * (this.belowPlayerSheetHeightVp() + 60) })
+        .translate(this.detailFullScreen ? { x: 0, y: 0 } : (this.tabletWide() ? { x: (1 - this.settingsSheetProg) * 380, y: 0 } : { x: 0, y: (1 - this.settingsSheetProg) * (this.belowPlayerSheetHeightVp() + 60) }))
         .opacity(this.detailFullScreen ? 1 : this.settingsSheetProg)
       }
-      .width('100%')
+      .width(this.tabletWide() ? 360 : '100%')
       .height('100%')
+      .position(this.tabletWide() ? { x: this.winW - 360, y: 0 } : { x: 0, y: 0 })
       .justifyContent(this.detailFullScreen ? FlexAlign.Center : FlexAlign.End)
       .alignItems(this.detailFullScreen ? HorizontalAlign.End : HorizontalAlign.Center)
       .padding(this.detailFullScreen ? { right: 24, top: 8, bottom: 8 } : {})
@@ -6122,20 +6155,21 @@ Row({ space: 14 }) {
           .scrollBar(BarState.Off)
           .layoutWeight(1)
         }
-        .width(this.detailFullScreen ? 290 : '100%')
-        .height(this.detailFullScreen ? '88%' : '62%')
-        .backgroundColor(this.detailFullScreen ? '#D9141E26' : '#131B22')
-        .borderRadius(this.detailFullScreen ? 18 : { topLeft: 24, topRight: 24 })
-        .border({ width: 0.8, color: '#2A3A45' })
+        .width(this.detailFullScreen ? 290 : (this.tabletWide() ? 360 : '100%'))
+        .height(this.detailFullScreen ? '88%' : (this.tabletWide() ? '100%' : '62%'))
+        .backgroundColor(this.detailFullScreen ? '#D9141E26' : (this.tabletWide() ? '#0B1216' : '#131B22'))
+        .borderRadius(this.detailFullScreen ? 18 : (this.tabletWide() ? 0 : { topLeft: 24, topRight: 24 }))
+        .border(this.tabletWide() && !this.detailFullScreen ? { width: { left: 0.8 }, color: '#1D2B33' } : { width: 0.8, color: '#2A3A45' })
         .clip(true)
         .onClick((): void => {})
       }
-      .width('100%')
+      .width(this.tabletWide() ? 360 : '100%')
       .height('100%')
+      .position(this.tabletWide() ? { x: this.winW - 360, y: 0 } : { x: 0, y: 0 })
       .justifyContent(FlexAlign.Center)
       .alignItems(this.detailFullScreen ? HorizontalAlign.End : HorizontalAlign.Center)
       .padding(this.detailFullScreen ? { right: 24, top: 8, bottom: 8 } : {})
-      .backgroundColor('#26000000')
+      .backgroundColor(this.tabletWide() ? Color.Transparent : '#26000000')
       .zIndex(89)
       .onClick((): void => { this.showDmSettings = false; })
     }

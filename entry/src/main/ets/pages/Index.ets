@@ -19,6 +19,7 @@ import { InviteShareDialog } from '../components/ShareDialogs';
 @Component
 export struct Index {
   @StorageLink('tabIndex') @Watch('onTabIdxWatch') tabIdx: number = 0;
+  @StorageLink('loginPanelOpen') @Watch('onLoginPanelWatch') loginPanelOpen: boolean = false;
   @StorageLink('navRoute') @Watch('onNavRouteWatch') navRoute: string = '';
   @StorageLink('topPad') topPad: number = 36;
   @StorageLink('detailBgScale') detailBgScale: number = 1;
@@ -62,10 +63,16 @@ export struct Index {
     this.applyKbAvoidMode();
   }
 
+  onLoginPanelWatch(): void {
+    this.applyKbAvoidMode();
+  }
+
   private applyKbAvoidMode(): void {
     const aiMain: boolean = this.tabIdx === 1 && (this.navRoute === '' || this.navRoute === undefined);
+    // 「我的」页登录浮层：关闭系统整页 OFFSET，由 ProfileView 按 kbHeight 手动把面板抬到键盘上方
+    const profileLogin: boolean = this.tabIdx === 3 && this.loginPanelOpen && (this.navRoute === '' || this.navRoute === undefined);
     try {
-      this.getUIContext().setKeyboardAvoidMode(aiMain ? KeyboardAvoidMode.RESIZE : KeyboardAvoidMode.OFFSET);
+      this.getUIContext().setKeyboardAvoidMode(aiMain ? KeyboardAvoidMode.RESIZE : (profileLogin ? KeyboardAvoidMode.NONE : KeyboardAvoidMode.OFFSET));
     } catch (e) {
       // 旧版本或模拟器不支持时忽略
     }
